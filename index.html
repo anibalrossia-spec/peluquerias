@@ -1284,7 +1284,7 @@ window.VGSubs = (function () {
             if (!c || normName(c.salonName) !== normName(name)) return;
             let id = Date.now();
             products = (c.services || []).map(x => ({ id: id++, name: x.name, price: x.price, type: 'service', stock: 0, duration: x.duration || DEFAULT_DURATION }))
-                .concat((c.products || []).map(x => ({ id: id++, name: x.name, price: x.price, type: 'product', stock: x.inStock ? 1 : 0 })));
+                .concat((c.products || []).map(x => ({ id: id++, name: x.name, price: x.price, type: 'product', stock: x.inStock ? 1 : 0, ...(pelPhotoOk(x.photo) ? { photo: x.photo } : {}) })));
             staff = (c.staff || []).map(x => ({ id: x.id, name: x.name, role: x.role, commissionPct: 0 }));
             settings = { ...settings, whatsapp: c.whatsapp || '', address: c.address || '', openMin: c.openMin ?? settings.openMin, closeMin: c.closeMin ?? settings.closeMin, shifts: c.shifts || settings.shifts,
                 days: c.days || settings.days, note: c.note || '', codeSalt: c.codeSalt || settings.codeSalt, membersRev: c.membersRev || 0,
@@ -1801,6 +1801,7 @@ window.VGSubs = (function () {
                                     </span>
                                 ` : ''}
                             </div>
+                            ${p.type === 'product' && pelPhotoOk(p.photo) ? `<img src="${p.photo}" alt="" class="w-full aspect-square object-cover rounded-lg mt-2 border border-slate-100">` : ''}
                             <div class="font-bold text-slate-800 text-sm mt-2 line-clamp-1">${esc(p.name)}</div>
                             <div class="text-emerald-600 font-extrabold text-base mt-1">${fmt(p.price)}</div>
                         </button>
@@ -2313,6 +2314,17 @@ window.VGSubs = (function () {
                                 <label class="block text-xs font-bold text-slate-500 mb-1">STOCK INICIAL</label>
                                 <input id="prodStock" type="number" placeholder="Cantidad física en almacén" class="w-full border border-slate-200 rounded-xl p-3 text-sm focus:ring-2 focus:ring-emerald-500/20 focus:outline-none focus:border-emerald-500">
                             </div>
+                            <div id="photoInputWrapper" class="hidden">
+                                <label class="block text-xs font-bold text-slate-500 mb-1">FOTO DEL PRODUCTO (OPCIONAL)</label>
+                                <div class="flex items-center gap-3">
+                                    <div id="prodPhotoPrev" class="w-16 h-16 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-center text-2xl overflow-hidden shrink-0">📷</div>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button type="button" id="prodPhotoBtn" class="px-3 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-50">Elegir foto</button>
+                                        <button type="button" id="prodPhotoDel" class="hidden px-3 py-2 text-rose-600 rounded-xl text-xs font-bold hover:bg-rose-50">Quitar</button>
+                                    </div>
+                                </div>
+                                <p class="text-[11px] text-slate-400 mt-1">Se muestra en la página de clientes para que vean bien el producto.</p>
+                            </div>
 
                             <div class="flex justify-end gap-2.5 pt-4">
                                 <button id="cancelModalBtn" class="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold transition">Cancelar</button>
@@ -2337,7 +2349,7 @@ window.VGSubs = (function () {
                     
                     return `
                         <tr class="hover:bg-slate-50/50 transition">
-                            <td class="p-3.5 font-bold text-slate-800">${esc(p.name)}</td>
+                            <td class="p-3.5 font-bold text-slate-800"><div class="flex items-center gap-2.5">${isProduct ? (pelPhotoOk(p.photo) ? `<img src="${p.photo}" alt="" onclick="window.pelVerFoto(this.src, ${esc(JSON.stringify(p.name))})" class="w-11 h-11 rounded-lg object-cover border border-slate-200 shrink-0 cursor-zoom-in">` : `<button onclick="window.photoInv(${p.id})" class="w-11 h-11 rounded-lg border border-dashed border-slate-300 text-slate-400 hover:text-emerald-600 hover:border-emerald-400 shrink-0 text-base" title="Agregar foto" aria-label="Agregar foto a ${esc(p.name)}">📷</button>`) : ''}<span>${esc(p.name)}</span></div></td>
                             <td class="p-3.5">
                                 <span class="text-xs px-2.5 py-1 rounded-full border ${isProduct ? 'bg-indigo-50 text-indigo-600 border-indigo-100' : 'bg-amber-50 text-amber-600 border-amber-100'} font-semibold">
                                     ${isProduct ? 'Insumo Físico' : 'Servicio / Tratamiento'}
@@ -2362,6 +2374,7 @@ window.VGSubs = (function () {
                             <td class="p-3.5">
                                 <div class="flex items-center gap-1">
                                     <button onclick="window.toggleTypeInv(${p.id})" class="text-xs font-semibold text-slate-600 hover:bg-slate-100 px-2.5 py-1.5 rounded-lg whitespace-nowrap">${isProduct ? 'Pasar a servicio' : 'Pasar a producto'}</button>
+                                    ${isProduct ? `<button onclick="window.photoInv(${p.id})" class="text-xs font-semibold text-slate-600 hover:bg-slate-100 px-2.5 py-1.5 rounded-lg whitespace-nowrap">📷 ${pelPhotoOk(p.photo) ? 'Cambiar foto' : 'Agregar foto'}</button>` : ''}
                                     <button onclick="window.deleteProductInv(${p.id})" class="text-slate-400 hover:text-rose-500 p-2 transition" aria-label="Eliminar">
                                         <i class="fas fa-trash-alt"></i>
                                     </button>
@@ -2422,6 +2435,21 @@ window.VGSubs = (function () {
                 renderTable();
             };
 
+            window.photoInv = async (id) => {
+                const prod = products.find(p => p.id === id);
+                if (!prod) return;
+                if (pelPhotoOk(prod.photo)) {
+                    const r = await Swal.fire({ title: esc(prod.name), imageUrl: prod.photo, imageAlt: prod.name, showDenyButton: true, showCancelButton: true,
+                        confirmButtonText: 'Cambiar foto', denyButtonText: 'Quitar foto', cancelButtonText: 'Cerrar', confirmButtonColor: '#10b981' });
+                    if (r.isDenied) { delete prod.photo; saveBusinessData(); renderTable(); return; }
+                    if (!r.isConfirmed) return;
+                }
+                pelPickPhoto(out => {
+                    prod.photo = out; saveBusinessData(); renderTable();
+                    Swal.fire({ title: 'Foto guardada', icon: 'success', toast: true, position: 'top-end', showConfirmButton: false, timer: 2200 });
+                });
+            };
+
             window.deleteProductInv = (id) => {
                 Swal.fire({
                     title: '¿Eliminar Artículo?',
@@ -2450,11 +2478,21 @@ window.VGSubs = (function () {
             selectType.addEventListener('change', () => {
                 const isService = selectType.value === 'service';
                 stockWrapper.classList.toggle('hidden', isService);
+                document.getElementById('photoInputWrapper').classList.toggle('hidden', isService);
                 document.getElementById('durationInputWrapper').classList.toggle('hidden', !isService);
             });
 
             document.getElementById('openAddProductBtn')?.addEventListener('click', () => modal.classList.remove('hidden'));
             document.getElementById('cancelModalBtn')?.addEventListener('click', () => modal.classList.add('hidden'));
+            let newPhoto = '';
+            const showNewPhoto = () => {
+                const pv = document.getElementById('prodPhotoPrev');
+                pv.innerHTML = newPhoto ? `<img src="${newPhoto}" alt="" class="w-full h-full object-cover">` : '📷';
+                document.getElementById('prodPhotoDel').classList.toggle('hidden', !newPhoto);
+                document.getElementById('prodPhotoBtn').textContent = newPhoto ? 'Cambiar foto' : 'Elegir foto';
+            };
+            document.getElementById('prodPhotoBtn')?.addEventListener('click', () => pelPickPhoto(out => { newPhoto = out; showNewPhoto(); }));
+            document.getElementById('prodPhotoDel')?.addEventListener('click', () => { newPhoto = ''; showNewPhoto(); });
 
             document.getElementById('confirmProductBtn')?.addEventListener('click', () => {
                 const name = document.getElementById('prodName').value.trim();
@@ -2473,7 +2511,8 @@ window.VGSubs = (function () {
                     price,
                     type,
                     stock: type === 'product' ? (isNaN(stock) ? 0 : stock) : 0,
-                    ...(type === 'service' ? { duration: (isNaN(duration) || duration < 5) ? DEFAULT_DURATION : duration } : {})
+                    ...(type === 'service' ? { duration: (isNaN(duration) || duration < 5) ? DEFAULT_DURATION : duration } : {}),
+                    ...(type === 'product' && newPhoto ? { photo: newPhoto } : {})
                 });
 
                 saveBusinessData();
@@ -2484,8 +2523,36 @@ window.VGSubs = (function () {
                 document.getElementById('prodName').value = '';
                 document.getElementById('prodPrice').value = '';
                 document.getElementById('prodStock').value = '';
+                newPhoto = ''; showNewPhoto();
             });
         }
+
+        // Foto de producto: se recorta cuadrada y se achica para que la página cargue rápido
+        function pelPickPhoto(cb) {
+            const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+            inp.onchange = () => {
+                const f = inp.files && inp.files[0]; if (!f) return;
+                if (!/^image\//.test(f.type)) return Swal.fire('Archivo no válido', 'Elegí una imagen (JPG o PNG).', 'warning');
+                const fr = new FileReader();
+                fr.onload = () => {
+                    const img = new Image();
+                    img.onerror = () => Swal.fire('No se pudo abrir la imagen', 'Probá con otra.', 'warning');
+                    img.onload = () => {
+                        const n = Math.min(img.width, img.height), sz = 360, cv = document.createElement('canvas');
+                        cv.width = cv.height = sz;
+                        const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, sz, sz);
+                        cx.drawImage(img, (img.width - n) / 2, (img.height - n) / 2, n, n, 0, 0, sz, sz);
+                        let out = cv.toDataURL('image/webp', 0.78); if (out.indexOf('image/webp') < 0) out = cv.toDataURL('image/jpeg', 0.78);
+                        cb(out);
+                    };
+                    img.src = fr.result;
+                };
+                fr.readAsDataURL(f);
+            };
+            inp.click();
+        }
+        function pelPhotoOk(u) { return typeof u === 'string' && /^data:image\/(webp|jpeg|png);base64,/.test(u); }
+        window.pelVerFoto = (src, name) => { if (pelPhotoOk(src)) Swal.fire({ imageUrl: src, imageAlt: name || '', title: name || '', confirmButtonText: 'Cerrar', confirmButtonColor: '#10b981' }); };
 
         function renderFinancePanel(container) {
             setFinRange(finRange ? finRange.key : 'today', finRange && finRange.from, finRange && finRange.to);
@@ -2697,7 +2764,7 @@ window.VGSubs = (function () {
                 days: settings.days,
                 note: settings.note,
                 services: products.filter(p => p.type === 'service').map(p => ({ name: p.name, price: p.price, duration: p.duration || DEFAULT_DURATION })),
-                products: products.filter(p => p.type === 'product').map(p => ({ name: p.name, price: p.price, inStock: p.stock > 0 })),
+                products: products.filter(p => p.type === 'product').map(p => ({ name: p.name, price: p.price, inStock: p.stock > 0, ...(pelPhotoOk(p.photo) ? { photo: p.photo } : {}) })),
                 staff: staff.map(m => ({ id: m.id, name: m.name, role: m.role })),
                 phoneAccess: 1,
                 logo: settings.logo || '',
@@ -3587,6 +3654,7 @@ window.VGSubs = (function () {
             const hasShop = cat.products.some(p => p.inStock);
             const productRows = cat.products.map((p, i) => `
                 <li class="flex items-center gap-3 py-3">
+                    ${pelPhotoOk(p.photo) ? `<button type="button" onclick="window.pelVerFoto(this.querySelector('img').src, ${esc(JSON.stringify(p.name))})" class="shrink-0 rounded-xl overflow-hidden border border-slate-200 cursor-zoom-in" aria-label="Ver foto de ${esc(p.name)}"><img src="${p.photo}" alt="${esc(p.name)}" class="w-16 h-16 object-cover"></button>` : ''}
                     <div class="min-w-0 flex-1">
                         <p class="text-sm text-slate-700">${esc(p.name)}</p>
                         <p class="text-sm font-bold text-slate-800 tabular-nums">${fmt(p.price)}</p>
