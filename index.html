@@ -1302,6 +1302,9 @@ window.VGSubs = (function () {
             if (pwd.length < 6) {
                 return Swal.fire('Contraseña corta', 'La contraseña tiene que tener al menos 6 caracteres.', 'warning');
             }
+            if (!document.getElementById('regTerms')?.checked) {
+                return Swal.fire('Falta aceptar', 'Para crear la cuenta tenés que aceptar los Términos y Condiciones y la Política de Privacidad.', 'warning');
+            }
             if (businesses.some(b => normName(b.name) === normName(name))) {
                 return Swal.fire('Nombre en uso', 'Ya hay un local registrado con ese nombre en este dispositivo. Iniciá sesión o elegí otro nombre.', 'error');
             }
@@ -1317,7 +1320,7 @@ window.VGSubs = (function () {
 
             const id = Date.now();
             // "email" queda solo como identificador interno de los datos guardados
-            const newBiz = { id, name, email: 'local_' + id, password: pwd, portalId: 'p-' + slugOf(name) };
+            const newBiz = { id, name, email: 'local_' + id, password: pwd, portalId: 'p-' + slugOf(name), terminos: new Date().toISOString() };
             const otherPage = bizSlug(newBiz) !== window.VENTIUN_PORTAL_SLUG;
             if (otherPage) newBiz.needsImport = true;
             businesses.push(newBiz);
@@ -1419,6 +1422,7 @@ window.VGSubs = (function () {
                                         <label class="block text-xs font-bold text-slate-500 mb-1">ESTABLECER CONTRASEÑA</label>
                                         <input type="password" id="regPassword" placeholder="Mínimo 6 caracteres" class="w-full border border-slate-200 rounded-xl p-3 text-sm focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 focus:outline-none bg-slate-50">
                                     </div>
+                                    <label class="flex items-start gap-2.5 text-xs text-slate-600 cursor-pointer"><input type="checkbox" id="regTerms" class="mt-0.5 w-4 h-4 shrink-0 accent-emerald-500"><span>Acepto los <a href="https://ventiungo.ar/terminos/" target="_blank" rel="noopener" style="text-decoration:underline;font-weight:700;color:inherit">Términos y Condiciones</a> y la <a href="https://ventiungo.ar/terminos/#privacidad" target="_blank" rel="noopener" style="text-decoration:underline;font-weight:700;color:inherit">Política de Privacidad</a> de VentiunGo.</span></label>
                                     <button onclick="handleRegister()" class="w-full bg-emerald-500 hover:bg-emerald-600 text-white font-bold py-3.5 rounded-xl transition shadow-md shadow-emerald-500/10 mt-2">
                                         📋 Crear Cuenta & Configurar
                                     </button>
