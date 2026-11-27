@@ -5393,7 +5393,7 @@ function appInstalada() {
 }
 function installBtnHtml() {
     if (appInstalada()) return '';
-    return '<button onclick="instalarApp()" title="Instalar app en el celular" aria-label="Instalar app" class="shrink-0 text-xs font-semibold px-3 py-2 text-white bg-emerald-500 hover:bg-emerald-600 rounded-full transition shadow-sm"><i class="fas fa-download text-[10px] mr-1"></i>Instalar</button>';
+    return '<button onclick="instalarApp()" title="Instalar app en el celular" aria-label="Instalar app" class="shrink-0 w-9 h-9 inline-flex items-center justify-center text-white bg-emerald-500 hover:bg-emerald-600 rounded-full transition shadow-sm"><i class="fas fa-download text-sm"></i></button>';
 }
 window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); __installPrompt = e; });
 window.addEventListener('appinstalled', function () {
