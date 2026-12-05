@@ -3248,6 +3248,7 @@ window.VGSubs = (function () {
             else if (!localIsEmpty()) { cloudLastJson = ''; if (!store.get('ventiun_v2_ts_' + biz.email)) store.set('ventiun_v2_ts_' + biz.email, String(Date.now())); await cloudPush(); }
             else { cloudLastJson = cloudPayloadJson(); }   // nada que subir: no pisar datos de otro celular
             if (cloudUnsub) cloudUnsub();
+            pedidosWatch(slug);
             cloudUnsub = privRef(slug).onSnapshot(sn => {
                 if (!sn.exists || !currentBusiness || bizSlug(currentBusiness) !== slug) return;
                 const d = sn.data();
@@ -3766,6 +3767,15 @@ window.VGSubs = (function () {
             const reqKey = 'ventiun_client_requests_' + cat.salonName;
             const codeKey = 'ventiun_member_code_' + cat.salonName;
             let member = null;   // { no, name } del socio que ingresó
+            // Seguimiento de los pedidos de turno: cada pedido queda en la nube con un número secreto
+            const pedPid = 'p-' + ((clientView && clientView.slug) || window.VENTIUN_PORTAL_SLUG || slugOf(cat.salonName));
+            const nuevoRid = () => { const a = new Uint8Array(12); crypto.getRandomValues(a); return Array.from(a, b => b.toString(36).padStart(2, '0')).join('').slice(0, 20); };
+            let nextRid = nuevoRid();
+            let editReq = null;   // pedido que el socio está cambiando
+            const pedRef = rid => (fbInit() ? FB_DB.collection('portales').doc(pedPid).collection('pedidos').doc(rid) : null);
+            const pedEstados = {};
+            if (window.__pedUnsubs) window.__pedUnsubs.forEach(u => { try { u(); } catch (e) {} });
+            window.__pedUnsubs = [];
             const svcDuration = name => (cat.services.find(s => s.name === name) || {}).duration || DEFAULT_DURATION;
             const todayStr = getTodayStr();
             const maxDate = new Date(); maxDate.setDate(maxDate.getDate() + 60);
@@ -3859,6 +3869,11 @@ window.VGSubs = (function () {
                             <ul class="bg-white rounded-2xl border border-slate-200/70 px-5 divide-y divide-slate-100">${productRows}</ul>
                         </section>` : ''}
 
+                        <section id="myRequestsWrap" hidden>
+                            <h2 class="text-xs font-bold uppercase tracking-[0.14em] text-slate-400 mb-1">Mis turnos</h2>
+                            <ul id="myRequests" class="bg-white rounded-2xl border border-slate-200/70 px-5 divide-y divide-slate-100"></ul>
+                        </section>
+
                         <section id="pedir" class="scroll-mt-16">
                             <h2 class="text-xs font-bold uppercase tracking-[0.14em] text-slate-400 mb-1">Pedí tu turno</h2>
                             <div class="bg-white rounded-2xl border border-slate-200/70 p-5 sm:p-6">
@@ -3891,6 +3906,7 @@ window.VGSubs = (function () {
                                     <button id="memLogout" type="button" class="text-xs font-semibold text-slate-500 hover:text-rose-600">Salir</button>
                                     </span>
                                 </div>
+                                <div id="pubEditBanner" class="hidden mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-800"></div>
                                 <div class="grid sm:grid-cols-2 gap-4">
                                     <div class="sm:col-span-2">
                                         <label for="pubService" class="block text-xs font-bold text-slate-500 mb-1">SERVICIO</label>
@@ -3947,10 +3963,6 @@ window.VGSubs = (function () {
                             </div>
                         </section>
 
-                        <section id="myRequestsWrap" hidden>
-                            <h2 class="text-xs font-bold uppercase tracking-[0.14em] text-slate-400 mb-1">Mis pedidos desde este dispositivo</h2>
-                            <ul id="myRequests" class="bg-white rounded-2xl border border-slate-200/70 px-5 divide-y divide-slate-100"></ul>
-                        </section>
                     </main>
 
                     ${preview ? '' : `<button type="button" onclick="pelGoAlta()" class="block w-full text-center text-xs sm:text-sm text-slate-500 hover:text-emerald-600 px-4 pt-6 pb-2">¿Tenés un negocio con turnos? <strong class="text-emerald-600">Creá tu agenda online en VentiunGo Gestión de turnos</strong></button>`}
@@ -4036,12 +4048,14 @@ window.VGSubs = (function () {
                     lines.push(`• Total estimado: ${fmt((svc ? svc.price : 0) + prodTotal)}`);
                 }
                 if (comment) lines.push(`• Comentario: ${comment}`);
+                if (editReq) lines.splice(1, 0, `• Es un CAMBIO de mi turno del ${fmtLongDate(new Date(editReq.dateTime))} a las ${fmtTime(new Date(editReq.dateTime))} h (${editReq.service}): ese queda cancelado.`);
                 let token = '';
                 if (svc && when && member) {
                     const p2 = n => String(n).padStart(2, '0');
                     const stamp = `${when.getFullYear()}${p2(when.getMonth() + 1)}${p2(when.getDate())}${p2(when.getHours())}${p2(when.getMinutes())}`;
                     token = `turno-${cat.services.indexOf(svc)}-${stylist ? stylist.id : 0}-${stamp}-${member.no}`;
                     if (items.length) token += '-p' + items.map(x => `${x.i}.${x.qty}`).join('_');
+                    if (!preview) token += '-r' + nextRid;
                 }
                 lines.push('', '¿Me lo confirmás? Gracias.');
                 if (token) lines.push('', `Para agendarlo: ${(cat.pageLink || DEFAULT_PAGE_LINK)}#${token}`);
@@ -4083,23 +4097,91 @@ window.VGSubs = (function () {
             function loadRequests() {
                 try { return JSON.parse(store.get(reqKey) || '[]'); } catch (e) { return []; }
             }
-            function renderRequests() {
-                const list = loadRequests().filter(r => new Date(r.dateTime) > new Date(Date.now() - 86400000));
+            function saveRequests(list) { store.set(reqKey, JSON.stringify(list.slice(-10))); }
+            function reqEstado(r) {
+                const e = (r.rid && pedEstados[r.rid]) || null;
+                const est = e ? e.estado : (r.estado || (r.rid ? 'pendiente' : 'enviado'));
+                const quien = e ? e.quien : r.quien;
+                const pasado = new Date(r.dateTime) < new Date();
+                if (est === 'confirmado') return { k: 'confirmado', txt: pasado ? 'Turno confirmado (ya pasó)' : 'Confirmado por el local', icon: 'fa-circle-check', cls: 'text-emerald-600 bg-emerald-50 border-emerald-200', vivo: !pasado };
+                if (est === 'rechazado') return { k: 'rechazado', txt: 'El local no pudo darte ese horario. Pedí otro.', icon: 'fa-triangle-exclamation', cls: 'text-rose-600 bg-rose-50 border-rose-200', vivo: false };
+                if (est === 'cancelado') return { k: 'cancelado', txt: quien === 'local' ? 'El local canceló este turno' : (e && e.motivo === 'cambio') || r.motivo === 'cambio' ? 'Lo cambiaste por otro turno' : 'Cancelaste este turno', icon: 'fa-ban', cls: 'text-slate-500 bg-slate-50 border-slate-200', vivo: false };
+                if (est === 'enviado') return { k: 'enviado', txt: 'Pedido enviado. El turno queda firme cuando el local te lo confirma por WhatsApp.', icon: 'fa-paper-plane', cls: 'text-amber-700 bg-amber-50 border-amber-200', vivo: !pasado };
+                return { k: 'pendiente', txt: 'Esperando que el local lo confirme', icon: 'fa-hourglass-half', cls: 'text-amber-700 bg-amber-50 border-amber-200', vivo: !pasado };
+            }
+            function watchRequests() {
+                if (preview) return;
+                loadRequests().forEach(r => {
+                    if (!r.rid || r.watching || pedEstados[r.rid] === undefined && !pedRef(r.rid)) return;
+                    if (window.__pedUnsubs.some(u => u.rid === r.rid)) return;
+                    const un = pedRef(r.rid).onSnapshot(sn => {
+                        if (!sn.exists) return;
+                        const d = sn.data(); pedEstados[r.rid] = d;
+                        const list = loadRequests(), x = list.find(y => y.rid === r.rid);
+                        if (x && (x.estado !== d.estado || x.quien !== d.quien)) { x.estado = d.estado; x.quien = d.quien || ''; x.motivo = d.motivo || ''; saveRequests(list); }
+                        renderRequests(true);
+                    }, () => {});
+                    un.rid = r.rid; window.__pedUnsubs.push(un);
+                });
+            }
+            function renderRequests(fromWatch) {
+                const list = loadRequests().filter(r => new Date(r.dateTime) > new Date(Date.now() - 86400000)).reverse();
                 $('myRequestsWrap').hidden = list.length === 0;
-                $('myRequests').innerHTML = list.map(r => `
-                    <li class="flex items-center gap-3 py-3.5">
-                        <div class="min-w-0 flex-1">
-                            <p class="font-semibold text-slate-800 text-sm">${esc(r.service)}</p>
-                            <p class="text-xs text-slate-500 mt-0.5">${fmtLongDate(new Date(r.dateTime))} · ${fmtTime(new Date(r.dateTime))} h${r.stylist ? ' · ' + esc(r.stylist) : ''}</p>
-                            ${r.items ? `<p class="text-xs text-slate-500 mt-0.5"><i class="fas fa-bag-shopping mr-1"></i>${esc(r.items)}</p>` : ''}
-                            <p class="text-[11px] text-amber-600 mt-1">Pedido enviado. El turno queda firme cuando el local te lo confirma por WhatsApp.</p>
+                $('myRequests').innerHTML = list.map(r => {
+                    const st = reqEstado(r), d = new Date(r.dateTime);
+                    return `
+                    <li class="py-3.5">
+                        <div class="flex items-start gap-3">
+                            <div class="min-w-0 flex-1">
+                                <p class="font-semibold text-slate-800 text-sm">${esc(r.service)}</p>
+                                <p class="text-xs text-slate-500 mt-0.5">${fmtLongDate(d)} · ${fmtTime(d)} h${r.stylist ? ' · ' + esc(r.stylist) : ''}</p>
+                                ${r.items ? `<p class="text-xs text-slate-500 mt-0.5"><i class="fas fa-bag-shopping mr-1"></i>${esc(r.items)}</p>` : ''}
+                                <p class="mt-2 inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border ${st.cls}"><i class="fas ${st.icon}"></i>${st.txt}</p>
+                            </div>
+                            ${st.vivo ? '' : `<button data-req="${esc(r.id)}" class="reqDel text-slate-400 hover:text-rose-500 p-2" aria-label="Quitar de la lista"><i class="fas fa-xmark"></i></button>`}
                         </div>
-                        <button data-req="${esc(r.id)}" class="reqDel text-slate-400 hover:text-rose-500 p-2" aria-label="Quitar de la lista"><i class="fas fa-xmark"></i></button>
-                    </li>`).join('');
+                        ${st.vivo ? `<div class="mt-3 grid grid-cols-2 gap-2">
+                            <button data-req="${esc(r.id)}" class="reqEdit inline-flex items-center justify-center gap-2 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-slate-700 hover:bg-slate-50"><span class="w-6 h-6 rounded-full bg-amber-400 text-white inline-flex items-center justify-center text-[11px]"><i class="fas fa-pen"></i></span>Modificar turno</button>
+                            <button data-req="${esc(r.id)}" class="reqCancel inline-flex items-center justify-center gap-2 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-slate-700 hover:bg-slate-50"><span class="w-6 h-6 rounded-full bg-rose-500 text-white inline-flex items-center justify-center text-[11px]"><i class="fas fa-xmark"></i></span>Cancelar turno</button>
+                        </div>` : ''}
+                    </li>`;
+                }).join('');
                 document.querySelectorAll('.reqDel').forEach(b => b.addEventListener('click', () => {
-                    store.set(reqKey, JSON.stringify(loadRequests().filter(r => r.id !== b.dataset.req)));
+                    saveRequests(loadRequests().filter(r => r.id !== b.dataset.req));
                     renderRequests();
                 }));
+                document.querySelectorAll('.reqCancel').forEach(b => b.addEventListener('click', () => cancelRequest(b.dataset.req)));
+                document.querySelectorAll('.reqEdit').forEach(b => b.addEventListener('click', () => startEdit(b.dataset.req)));
+                if (!fromWatch) watchRequests();
+            }
+            async function marcarCancelado(r, motivo) {
+                const list = loadRequests(), x = list.find(y => y.id === r.id);
+                if (x) { x.estado = 'cancelado'; x.quien = 'socio'; x.motivo = motivo; saveRequests(list); }
+                if (r.rid && pedRef(r.rid)) { try { await pedRef(r.rid).update({ estado: 'cancelado', quien: 'socio', motivo, actualizado: new Date().toISOString() }); } catch (e) { console.warn('pedido', e); } }
+            }
+            async function cancelRequest(id) {
+                const r = loadRequests().find(x => x.id === id); if (!r) return;
+                const d = new Date(r.dateTime), cuando = `${fmtLongDate(d)} a las ${fmtTime(d)} h`;
+                const ok = await Swal.fire({ title: '¿Cancelar tu turno?', text: `${r.service} · ${cuando}. El horario queda libre para otro socio.`, icon: 'warning', showCancelButton: true, confirmButtonText: 'Sí, cancelar', cancelButtonText: 'No', confirmButtonColor: '#e11d48' });
+                if (!ok.isConfirmed) return;
+                await marcarCancelado(r, 'socio');
+                renderRequests(); refreshTimes();
+                const txt = `Hola, cancelo mi turno en ${cat.salonName}: ${r.service}, ${cuando}.${member ? ` Socio N° ${member.no} – ${member.name}.` : ''} Gracias.`;
+                Swal.fire({ title: 'Turno cancelado', icon: 'success', confirmButtonText: 'Listo', confirmButtonColor: '#10b981',
+                    html: '<p class="text-sm text-slate-600">El local ya lo ve cancelado en su agenda.</p>' + (cat.whatsapp ? `<a href="https://wa.me/${waNumber(cat.whatsapp)}?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener" class="mt-4 inline-flex items-center gap-2 text-sm font-bold text-emerald-600 hover:underline"><i class="fab fa-whatsapp text-lg"></i> Avisar también por WhatsApp</a>` : '') });
+            }
+            function startEdit(id) {
+                const r = loadRequests().find(x => x.id === id); if (!r) return;
+                editReq = r;
+                if (cat.services.some(s => s.name === r.service)) $('pubService').value = r.service;
+                if (r.stylistId != null && [...$('pubStylist').options].some(o => o.value === String(r.stylistId))) $('pubStylist').value = String(r.stylistId);
+                $('pubDate').value = ''; refreshTimes();
+                const d = new Date(r.dateTime), b = $('pubEditBanner');
+                b.innerHTML = `<div class="flex items-start gap-2"><i class="fas fa-pen mt-0.5"></i><span class="flex-1">Estás cambiando tu turno del <b>${fmtLongDate(d)} a las ${fmtTime(d)} h</b>. Elegí el nuevo día y horario y enviá el pedido.</span><button type="button" id="pubEditCancel" class="font-bold underline">No cambiar</button></div>`;
+                b.classList.remove('hidden');
+                $('pubEditCancel').addEventListener('click', () => { editReq = null; b.classList.add('hidden'); refreshMessage(); });
+                refreshMessage();
+                document.getElementById('pedir')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
 
             ['pubService', 'pubDate'].forEach(id => $(id).addEventListener('change', () => { refreshTimes(); refreshMessage(); }));
@@ -4107,7 +4189,7 @@ window.VGSubs = (function () {
             $('pubTime').addEventListener('change', refreshMessage);
             // Turnos que este dispositivo ya pidió: no se vuelven a ofrecer
             function myRequestBlocks() {
-                return loadRequests().map(r => {
+                return loadRequests().filter(r => reqEstado(r).k !== 'cancelado' && reqEstado(r).k !== 'rechazado').map(r => {
                     const s = Math.round(new Date(r.dateTime).getTime() / 60000);
                     return { s, e: s + svcDuration(r.service), p: r.stylistId ?? null };
                 });
@@ -4175,10 +4257,14 @@ window.VGSubs = (function () {
                     return;
                 }
                 if (!preview) {
-                    const list = loadRequests();
-                    list.push({ id: 'r' + Date.now(), service: c.svc.name, stylist: c.stylist ? c.stylist.name : '', stylistId: c.stylist ? c.stylist.id : null, dateTime: c.when.toISOString(), items: c.items.map(x => `${x.qty} × ${x.name}`).join(', ') });
-                    store.set(reqKey, JSON.stringify(list.slice(-10)));
-                    setTimeout(() => { Object.keys(cart).forEach(k => delete cart[k]); renderCart(); renderRequests(); refreshTimes(); refreshMessage(); }, 300);
+                    const rid = nextRid, prev = editReq;
+                    const reg = { id: 'r' + Date.now(), rid, estado: 'pendiente', service: c.svc.name, stylist: c.stylist ? c.stylist.name : '', stylistId: c.stylist ? c.stylist.id : null, dateTime: c.when.toISOString(), items: c.items.map(x => `${x.qty} × ${x.name}`).join(', ') };
+                    const list = loadRequests(); list.push(reg); saveRequests(list);
+                    const ref = pedRef(rid);
+                    if (ref) ref.set({ estado: 'pendiente', token: c.token, servicio: reg.service, profesional: reg.stylist, fecha: reg.dateTime, socio: member ? member.no : 0, nombre: member ? member.name : '', items: reg.items, reemplaza: prev && prev.rid ? prev.rid : '', creado: new Date().toISOString() }).catch(e => console.warn('pedido', e));
+                    if (prev) marcarCancelado(prev, 'cambio');
+                    editReq = null; nextRid = nuevoRid();
+                    setTimeout(() => { const b = $('pubEditBanner'); if (b) b.classList.add('hidden'); Object.keys(cart).forEach(k => delete cart[k]); renderCart(); renderRequests(); refreshTimes(); refreshMessage(); }, 300);
                 }
             });
 
@@ -4766,10 +4852,40 @@ window.VGSubs = (function () {
             }, 400);
         }
 
+        // ---------- Pedidos de turno en la nube (el socio ve el estado y puede cancelar o cambiar) ----------
+        function pedidoRef(rid, slug) { return FB_DB.collection('portales').doc('p-' + (slug || bizSlug(currentBusiness))).collection('pedidos').doc(rid); }
+        function pedidoEstado(rid, estado, quien) {
+            if (!rid || !fbInit() || !currentBusiness || currentBusiness.soporte) return;
+            pedidoRef(rid).set({ estado, quien: quien || 'local', actualizado: new Date().toISOString() }, { merge: true }).catch(e => console.warn('pedido', e));
+        }
+        let pedidosUnsub = null;
+        function pedidosWatch(slug) {
+            if (pedidosUnsub) { try { pedidosUnsub(); } catch (e) {} pedidosUnsub = null; }
+            if (!fbInit()) return;
+            pedidosUnsub = FB_DB.collection('portales').doc('p-' + slug).collection('pedidos').where('estado', '==', 'cancelado').onSnapshot(qs => {
+                if (!currentBusiness || bizSlug(currentBusiness) !== slug) return;
+                const avisos = [];
+                qs.forEach(d => {
+                    const p = d.data();
+                    if (p.quien !== 'socio' || p.visto) return;
+                    const appo = appointments.find(a => a.rid === d.id);
+                    if (appo && p.motivo !== 'cambio') { appointments = appointments.filter(a => a !== appo); avisos.push(`${appo.clientName} canceló su turno del ${fmtDateTime(appo.dateTime)} (${appo.service}).`); }
+                    else if (appo && p.motivo === 'cambio') avisos.push(`${appo.clientName} pidió cambiar su turno del ${fmtDateTime(appo.dateTime)}: te llega el pedido nuevo por WhatsApp.`);
+                    d.ref.set({ visto: true }, { merge: true }).catch(() => {});
+                });
+                if (avisos.length) {
+                    saveBusinessData();
+                    try { renderApp(); } catch (e) {}
+                    Swal.fire({ title: avisos.length > 1 ? 'Cambios de tus socios' : 'Aviso de un socio', html: avisos.map(x => `<p class="text-sm text-slate-600 mb-2">${esc(x)}</p>`).join(''), icon: 'info', confirmButtonColor: '#10b981' });
+                    if (avisos.some(x => / canceló /.test(x))) syncAvailability('Turno cancelado por el socio · horario liberado');
+                }
+            }, e => console.warn('pedidos', e));
+        }
+
         function captureBookingHash() {
             let h = '';
             try { h = decodeURIComponent((location.hash || '').slice(1)); } catch (e) { h = ''; }
-            const m = h.match(/^turno-\d+-\d+-\d{12}-\d+(?:-p\d+\.\d+(?:_\d+\.\d+)*)?$/);
+            const m = h.match(/^turno-\d+-\d+-\d{12}-\d+(?:-p\d+\.\d+(?:_\d+\.\d+)*)?(?:-r[a-z0-9]{16,24})?$/);
             if (!m) return;
             try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
             if (currentBusiness) return processBookingToken(m[0]);
@@ -4794,9 +4910,15 @@ window.VGSubs = (function () {
                 try { await Promise.race([cloudConnect(currentBusiness, currentBusiness.password), new Promise(r => setTimeout(r, 8000))]); } catch (e) {}
                 Swal.close();
             }
-            const m = token.match(/^turno-(\d+)-(\d+)-(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})-(\d+)(?:-p(\d+\.\d+(?:_\d+\.\d+)*))?$/);
+            const m = token.match(/^turno-(\d+)-(\d+)-(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})-(\d+)(?:-p(\d+\.\d+(?:_\d+\.\d+)*))?(?:-r([a-z0-9]{16,24}))?$/);
             if (!m) return Swal.fire('Pedido no válido', 'El link del pedido está incompleto.', 'error');
-            const [, si, pi, Y, Mo, D, H, Mi, no, plist] = m;
+            const [, si, pi, Y, Mo, D, H, Mi, no, plist, rid] = m;
+            // El socio puede haberlo cancelado o cambiado antes de que lo agendes
+            let pedDoc = null;
+            if (rid && fbInit() && currentBusiness) { try { const ps = await pedidoRef(rid).get(); if (ps.exists) pedDoc = ps.data(); } catch (e) {} }
+            if (pedDoc && pedDoc.estado === 'cancelado') {
+                return Swal.fire({ title: 'El socio canceló este pedido', text: pedDoc.motivo === 'cambio' ? 'Lo cambió por otro turno: buscá el pedido nuevo que te mandó por WhatsApp.' : 'Ya no hace falta agendarlo.', icon: 'info', confirmButtonColor: '#10b981' });
+            }
             // Productos de la tienda que pidió el socio (índice del catálogo publicado . cantidad)
             const items = [];
             (plist || '').split('_').filter(Boolean).forEach(x => {
@@ -4838,6 +4960,7 @@ window.VGSubs = (function () {
                 // Socio inexistente o eliminado: igual se muestra, pero avisando
             }
             if (err) {
+                if (rid) pedidoEstado(rid, 'rechazado');
                 const busyMsg = `¡Hola ${name}! El horario que pediste en ${currentBusiness.name} (${when}) ya está ocupado. ¿Te sirve otro horario?`;
                 return Swal.fire({
                     title: 'No se puede agendar',
@@ -4882,11 +5005,15 @@ window.VGSubs = (function () {
                 stylistId,
                 status: 'scheduled',
                 source: 'web',
-                ...(items.length ? { items: items.map(({ name, price, qty }) => ({ name, price, qty })) } : {})
+                ...(items.length ? { items: items.map(({ name, price, qty }) => ({ name, price, qty })) } : {}),
+                ...(rid ? { rid } : {})
             });
             saveBusinessData();
             renderApp('allApps');
             const newAppo = appointments[appointments.length - 1];
+            if (rid) pedidoEstado(rid, 'confirmado');
+            // Si era un cambio de turno, el anterior sale de la agenda
+            if (pedDoc && pedDoc.reemplaza) { const old = appointments.find(a => a.rid === pedDoc.reemplaza); if (old) { appointments = appointments.filter(a => a !== old); saveBusinessData(); renderApp('allApps'); } }
             const okMsg = apptMessage(newAppo, 'confirm');
             if (r.isConfirmed && canWa) {
                 newAppo.confirmedAt = new Date().toISOString();
@@ -5098,7 +5225,7 @@ window.VGSubs = (function () {
                     cancelButtonText: 'Cancelar',
                     confirmButtonColor: '#10b981',
                     preConfirm: () => {
-                        const m = document.getElementById('reqPaste').value.match(/turno-\d+-\d+-\d{12}-\d+(?:-p\d+\.\d+(?:_\d+\.\d+)*)?/);
+                        const m = document.getElementById('reqPaste').value.match(/turno-\d+-\d+-\d{12}-\d+(?:-p\d+\.\d+(?:_\d+\.\d+)*)?(?:-r[a-z0-9]{16,24})?/);
                         if (!m) { Swal.showValidationMessage('No encontré el código del turno. Copiá el mensaje entero, incluida la línea "Para agendarlo".'); return false; }
                         return m[0];
                     }
@@ -5201,6 +5328,7 @@ window.VGSubs = (function () {
                 appointments = appointments.filter(a => a.id !== appointmentId);
                 saveBusinessData();
                 renderAllAppointmentsPanel(container);
+                if (appo.rid) pedidoEstado(appo.rid, 'cancelado', 'local');
                 const ph = apptPhone(appo);
                 if (ph) {
                     await Swal.fire({
