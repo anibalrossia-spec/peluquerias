@@ -316,8 +316,8 @@ window.VGSubs = (function () {
   var APPS = { peluquerias: 'VentiunGo Gestión de turnos', sociocafe: 'Socios Café', flordelceibo: 'Flor del Ceibo', redpro: 'RedPro' };
   // Qué incluye cada plan en cada app. Las marcadas con 1 son solo del plan Pro (durante la prueba gratis se usa todo).
   var FEAT = {
-    peluquerias: [['Soporte especializado'], ['Agenda de turnos online'], ['Página para tus clientes'], ['Registro de ventas y gastos'], ['Registro de inventarios'], ['Gestión de clientes y socios'], ['Comprobantes para imprimir'], ['Uso desde el celular'],
-      ['Módulo de estadísticas', 1], ['Descarga de reportes en Excel', 1], ['Uso desde la computadora', 1]],
+    peluquerias: [['Soporte especializado'], ['Agenda de turnos online'], ['Página para tus clientes'], ['Registro de inventarios'], ['Gestión de clientes y socios'], ['Uso desde el celular'],
+      ['Registro de ventas y gastos', 1], ['Comprobantes para imprimir', 1], ['Módulo de estadísticas', 1], ['Descarga de reportes en Excel', 1], ['Uso desde la computadora', 1]],
     sociocafe: [['Soporte especializado'], ['Registro de ventas y canjes'], ['Gestión de socios y abonos'], ['Tarjeta digital para tus socios'], ['Comprobantes para imprimir'], ['Uso desde el celular'],
       ['Módulo de estadísticas', 1], ['Descarga de reportes en Excel', 1], ['Uso desde la computadora', 1]],
     flordelceibo: [['Soporte especializado'], ['Tienda online con catálogo'], ['Pedidos por WhatsApp y Mercado Pago'], ['Registro de ventas'], ['Control de stock'], ['Gestión de clientes'], ['Uso desde el celular'],
@@ -1149,6 +1149,7 @@ window.VGSubs = (function () {
 
         // Impresión: arma una hoja limpia en un marco oculto y abre el diálogo de imprimir
         function printDoc(title, body) {
+            if (window.VGSubs && VGSubs.pro && !VGSubs.pro('Comprobantes para imprimir')) return;
             const css = 'body{font:13px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111;margin:24px}h1{font-size:20px;margin:0}h2{font-size:14px;margin:18px 0 6px}.muted{color:#555}.head{display:flex;gap:12px;align-items:center;border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:12px}.head img{width:52px;height:52px;border-radius:10px;object-fit:cover}table{width:100%;border-collapse:collapse;margin-top:4px}th,td{text-align:left;padding:5px 6px;border-bottom:1px solid #ddd;font-size:12px;vertical-align:top}th{background:#f1f5f9;font-size:10.5px;text-transform:uppercase;letter-spacing:.03em}.n{text-align:right;white-space:nowrap}tfoot td{font-weight:700;border-top:2px solid #111;border-bottom:0}.kpis{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.kpi{border:1px solid #bbb;border-radius:8px;padding:6px 12px;min-width:110px;font-size:11px;color:#444}.kpi b{display:block;font-size:16px;color:#111}.kpi.main{border:2px solid #111}.firma{margin-top:56px;display:flex;gap:40px}.firma div{flex:1;border-top:1px solid #111;padding-top:4px;text-align:center;font-size:11px}.pb{page-break-before:always}@page{margin:12mm}';
             const logo = settings.logo ? `<img src="${settings.logo}" alt="">` : '';
             const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${css}</style></head><body><div class="head">${logo}<div><h1>${esc(currentBusiness ? currentBusiness.name : '')}</h1><div class="muted">${esc(title)} · impreso el ${new Date().toLocaleString('es-AR')}</div></div></div>${body}</body></html>`;
@@ -1259,6 +1260,10 @@ window.VGSubs = (function () {
                 didOpen: el => bindPrintBtns(el || Swal.getPopup(), date, date)
             }).then(r => { if (r.isConfirmed) printDay(date, date); });
         }
+        document.addEventListener('vgs:plan', e => {
+            const tr = e && e.detail && e.detail.tier; if (tr === window.__vgTier) return; window.__vgTier = tr;
+            if (currentBusiness && (window.__curTab === 'pos' || window.__curTab === 'finance' || !window.__curTab)) { try { renderApp(window.__curTab || 'pos'); } catch (e) {} }
+        });
         // Conecta los botones de imprimir / ver detalle dentro de un bloque
         function bindPrintBtns(root, from, to) {
             if (!root) return;
@@ -1725,6 +1730,11 @@ window.VGSubs = (function () {
                     });
 
                     refreshPublishBanner();
+                    // Plan Esencial: la caja (ventas y gastos) es del plan Pro
+                    if ((tabId === 'pos' || tabId === 'finance') && window.VGSubs && VGSubs.locked && VGSubs.locked('Registro de ventas y gastos')) {
+                        panelDiv.innerHTML = '<div class="p-4">' + VGSubs.locked('Registro de ventas y gastos') + '</div>';
+                        return;
+                    }
                     if (tabId === 'pos') renderPOSPanel(panelDiv);
                     else if (tabId === 'staff') renderStaffPanel(panelDiv);
                     else if (tabId === 'inventory') renderInventoryPanel(panelDiv);
@@ -5343,6 +5353,7 @@ window.VGSubs = (function () {
             };
 
             window.checkoutAppointment = (appointmentId) => {
+                if (window.VGSubs && VGSubs.pro && !VGSubs.pro('Registro de ventas y gastos')) return;
                 if (!cashOpen) {
                     return Swal.fire('Caja Cerrada', 'Es necesario abrir el turno de caja antes de cobrar turnos.', 'warning');
                 }
