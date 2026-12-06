@@ -3427,14 +3427,50 @@ window.VGSubs = (function () {
             }
         }
 
-        // Soporte: lista de peluquerías con buscador, precios y suscripción; se entra a la que se elige
+        // Soporte: pantalla con la lista de peluquerías (buscador, precios y suscripción); se entra a la que se elige
         function supportPick(list) {
             try { Swal.close(); } catch (e) {}
+            try { closeAuthModal('loginModal'); } catch (e) {}
+            const old = document.getElementById('supPick'); if (old) old.remove();
+            const db = supApp().firestore(), nrm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+            const items = list.map(x => ({ id: x.slug, nombre: x.cat.salonName || x.slug, sub: [x.cat.address, x.cat.city].filter(Boolean).join(' · '), logo: x.cat.logo || '', sid: 'pel-' + x.slug, x }))
+                .sort((a, b) => a.nombre.localeCompare(b.nombre));
+            let q = '', subs = null;
+            const wrap = document.createElement('div');
+            wrap.id = 'supPick';
+            wrap.className = 'fixed inset-0 overflow-y-auto bg-slate-50';
+            wrap.style.zIndex = '9000';
+            wrap.innerHTML = `<header class="glass-header sticky top-0 z-10 bg-white border-b border-slate-200/60"><div class="max-w-xl mx-auto px-4 py-3 flex items-center gap-3"><img src="icons/icon-192.png" alt="" class="w-11 h-11 rounded-2xl shadow-sm"><div class="flex-1 min-w-0"><div class="font-extrabold text-slate-900 leading-tight">Ventiun<span class="text-emerald-500">Go</span></div><div class="text-xs font-semibold text-slate-500">Turnos</div></div><button type="button" data-sp-out class="shrink-0 px-3 py-2 rounded-xl border border-rose-100 bg-rose-50 text-rose-600 text-sm font-bold">Cerrar sesión</button></div></header>`
+                + `<main class="max-w-xl mx-auto px-4 py-6 space-y-4"><p class="text-emerald-600 font-bold text-xs uppercase tracking-widest">Soporte VentiunGo</p><h2 class="text-3xl font-extrabold text-slate-900">Elegí la peluquería</h2><p class="text-sm text-slate-500">Buscala y tocá <b>Entrar</b>. Con 💳 ves y registrás su suscripción.</p>`
+                + `<button type="button" data-sp-cfg class="px-4 py-2.5 rounded-xl border border-slate-200/70 bg-white hover:bg-slate-50 text-sm font-bold text-slate-800">💲 Precios y links de pago</button>`
+                + `<label class="flex items-center gap-2 bg-white border border-slate-200/70 rounded-2xl px-4 shadow-sm"><span aria-hidden="true">🔍</span><input data-sp-q type="search" placeholder="Buscar peluquería o barbería…" autocomplete="off" class="flex-1 min-w-0 py-3 bg-transparent outline-none text-sm text-slate-900" style="background:transparent;border:0;box-shadow:none"></label>`
+                + `<p data-sp-n class="text-xs text-slate-500"></p><div data-sp-l class="space-y-2"></div></main>`;
+            document.body.appendChild(wrap);
+            const draw = () => {
+                const n = nrm(q), l = n ? items.filter(it => nrm(it.nombre + ' ' + it.sub).includes(n)) : items;
+                wrap.querySelector('[data-sp-n]').textContent = n ? (l.length ? `${l.length} de ${items.length} peluquerías` : `No hay peluquerías con “${q}”`) : `${items.length} ${items.length === 1 ? 'peluquería' : 'peluquerías'}`;
+                wrap.querySelector('[data-sp-l]').innerHTML = l.map(it => `<div class="bg-white rounded-2xl border border-slate-200/70 shadow-sm p-3 flex items-center gap-3">`
+                    + (it.logo ? `<img src="${esc(it.logo)}" alt="" class="w-11 h-11 rounded-xl object-cover shrink-0">` : `<span class="w-11 h-11 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0"><i class="fas fa-scissors"></i></span>`)
+                    + `<span class="min-w-0 flex-1"><span class="block font-extrabold text-slate-900 truncate">${esc(it.nombre)}</span>${it.sub ? `<span class="block text-xs text-slate-500 truncate">${esc(it.sub)}</span>` : ''}<span class="block mt-1">${subs ? VGSubs.badge(subs[it.sid]) : ''}</span></span>`
+                    + `<button type="button" data-sp-sub="${esc(it.id)}" title="Suscripción" aria-label="Suscripción de ${esc(it.nombre)}" class="shrink-0 px-3 py-2 rounded-xl border border-slate-200/70 bg-white hover:bg-slate-50">💳</button>`
+                    + `<button type="button" data-sp-in="${esc(it.id)}" class="shrink-0 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-bold">Entrar</button></div>`).join('');
+            };
+            const cargar = () => VGSubs.listAll(db, 'peluquerias').then(m => { subs = m; draw(); }, () => {});
+            draw(); cargar();
+            const inp = wrap.querySelector('[data-sp-q]');
+            inp.addEventListener('input', () => { q = inp.value; draw(); });
             return new Promise(res => {
-                VGSubs.picker({
-                    db: supApp().firestore(), app: 'peluquerias', titulo: 'Elegí una peluquería', placeholder: 'Buscar peluquería o barbería…',
-                    items: list.map(x => ({ id: x.slug, nombre: x.cat.salonName, sub: [x.cat.address, x.cat.city].filter(Boolean).join(' · '), sid: 'pel-' + x.slug, x })),
-                    onPick: it => res(it.x), onCancel: () => res(null)
+                wrap.addEventListener('click', ev => {
+                    const b = ev.target.closest('[data-sp-out],[data-sp-cfg],[data-sp-sub],[data-sp-in]'); if (!b) return;
+                    if (b.hasAttribute('data-sp-cfg')) return VGSubs.plansEditor(db);
+                    if (b.hasAttribute('data-sp-out')) {
+                        store.del('ventiun_sup'); store.del('ventiun_tab'); session.del('ventiun_admin');
+                        try { supApp().auth().signOut(); } catch (e) {}
+                        wrap.remove(); res(null); setTimeout(() => location.reload(), 300); return;
+                    }
+                    const it = items.find(x => x.id === (b.getAttribute('data-sp-sub') || b.getAttribute('data-sp-in'))); if (!it) return;
+                    if (b.hasAttribute('data-sp-sub')) return VGSubs.admin({ db, app: 'peluquerias', sid: it.sid, nombre: it.nombre, onChange: cargar });
+                    wrap.remove(); res(it.x);
                 });
             });
         }
