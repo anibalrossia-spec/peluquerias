@@ -702,6 +702,49 @@ window.VGSubs = (function () {
     render('Cargando…', true);
     Promise.all([ref.get(), loadCfg(o.db)]).then(function (r) { data = r[0].exists ? r[0].data() : null; render(); }, function () { render('No se pudo leer la suscripción.'); });
   }
+  // ---------- soporte: lista de cuentas con buscador para elegir a cuál entrar ----------
+  function picker(o) {
+    css();
+    if (!document.getElementById('vgs-pk-css')) {
+      var s = document.createElement('style'); s.id = 'vgs-pk-css';
+      s.textContent = '.vgs-pk-s{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:14px;padding:4px 12px;background:var(--soft);margin:6px 0 12px}.vgs-pk-s input{border:0!important;background:transparent!important;flex:1;min-width:0;padding:10px 0!important;outline:none;box-shadow:none!important}' +
+        '.vgs-pk{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}.vgs-pk li{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:16px;padding:10px 12px}' +
+        '.vgs-pk-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}.vgs-pk-t b{font-size:15.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vgs-pk-b{display:flex;gap:6px;flex-shrink:0}';
+      document.head.appendChild(s);
+    }
+    var q = '', subs = null, items = o.items || [], done = false;
+    function norm(x) { return String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+    function row(it) {
+      return '<li><div class="vgs-pk-t"><b>' + h(it.nombre || '(sin nombre)') + '</b>' + (it.sub ? '<span class="vgs-mut">' + h(it.sub) + '</span>' : '') +
+        (it.sid ? '<span>' + (subs ? badge(subs[it.sid]) : '<span class="vgs-mut">…</span>') + '</span>' : '') + '</div>' +
+        '<div class="vgs-pk-b">' + (it.sid ? '<button type="button" class="vgs-btn sm light" data-vgs-pksub="' + h(it.id) + '" title="Suscripción" aria-label="Suscripción de ' + h(it.nombre) + '">💳</button>' : '') +
+        '<button type="button" class="vgs-btn sm accent" data-vgs-pk="' + h(it.id) + '">Entrar</button></div></li>';
+    }
+    function lista() {
+      var n = norm(q), l = items.filter(function (it) { return !n || norm(it.nombre + ' ' + (it.sub || '')).indexOf(n) >= 0; });
+      return l.length ? '<ul class="vgs-pk">' + l.map(row).join('') + '</ul>' : '<p class="vgs-mut vgs-center" style="padding:18px">No hay cuentas' + (q ? ' con “' + h(q) + '”' : '') + '.</p>';
+    }
+    var m = modal('', { onClose: function () { if (!done && o.onCancel) o.onCancel(); } });
+    m.el.querySelector('.vgs-card').style.maxWidth = '640px';
+    m.set('<button class="vgs-x" data-vgs-close aria-label="Cerrar">×</button><span class="vgs-eyebrow">🛠️ Soporte VentiunGo</span><h2>' + h(o.titulo || 'Elegí una cuenta') + '</h2>' +
+      '<p class="vgs-mut">' + items.length + ' cuenta' + (items.length === 1 ? '' : 's') + '. Buscala y tocá <b>Entrar</b>. Con 💳 ves y registrás su suscripción.</p>' +
+      '<div class="vgs-row" style="margin:14px 0 4px"><button type="button" class="vgs-btn light" data-vgs-pkcfg>💲 Precios y links de pago</button></div>' +
+      '<label class="vgs-pk-s"><span aria-hidden="true">🔍</span><input class="vgs-in" type="search" data-vgs-pkq placeholder="' + h(o.placeholder || 'Buscar por nombre…') + '" autocomplete="off"></label>' +
+      '<div data-vgs-pkl>' + lista() + '</div>');
+    var inp = m.el.querySelector('[data-vgs-pkq]'), box = m.el.querySelector('[data-vgs-pkl]');
+    inp.oninput = function () { q = inp.value; box.innerHTML = lista(); };
+    m.el.addEventListener('click', function (ev) {
+      var b = ev.target.closest && ev.target.closest('[data-vgs-pk],[data-vgs-pksub],[data-vgs-pkcfg]'); if (!b) return;
+      if (b.hasAttribute('data-vgs-pkcfg')) { plansEditor(o.db); return; }
+      var id = b.getAttribute('data-vgs-pk') || b.getAttribute('data-vgs-pksub'), it = items.filter(function (x) { return String(x.id) === id; })[0]; if (!it) return;
+      if (b.hasAttribute('data-vgs-pksub')) { admin({ db: o.db, app: o.app, sid: it.sid, nombre: it.nombre, onChange: cargar }); return; }
+      done = true; m.close(); if (o.onPick) o.onPick(it);
+    });
+    function cargar() { if (!o.db || !o.app) return; listAll(o.db, o.app).then(function (r) { subs = r; box.innerHTML = lista(); }, function () { subs = {}; box.innerHTML = lista(); }); }
+    cargar();
+    setTimeout(function () { try { if (window.innerWidth >= 720) inp.focus(); } catch (_) {} }, 60);
+    return m;
+  }
   function plansEditor(db) {
     css();
     var m = modal('<p class="vgs-mut">Cargando…</p>');
@@ -749,7 +792,7 @@ window.VGSubs = (function () {
 
   return { guard: guard, stop: stop, showCatalog: showCatalog, showPlans: function () { if (cur) showPlans(cur.opts, cur.st, false); }, current: function () { return cur && cur.sid; }, state: function () { return cur && cur.st; },
     tier: tier, allowed: allowed, pro: pro, lock: lock, locked: locked,
-    admin: admin, plansEditor: plansEditor, badge: badge, listAll: listAll, compute: compute, TRIAL_DAYS: TRIAL_DAYS };
+    admin: admin, plansEditor: plansEditor, picker: picker, badge: badge, listAll: listAll, compute: compute, TRIAL_DAYS: TRIAL_DAYS };
 })();
 
         // Modelos de datos globales con persistencia
@@ -3384,18 +3427,16 @@ window.VGSubs = (function () {
             }
         }
 
-        // Soporte: elegir peluquería (siempre pregunta si hay más de una)
-        async function supportPick(list) {
-            if (list.length === 1) return list[0];
-            const opts = {}; list.forEach(x => { opts[x.slug] = x.cat.salonName; });
-            const cur = currentBusiness && currentBusiness.soporte ? bizSlug(currentBusiness) : window.VENTIUN_PORTAL_SLUG;
-            const sel = await Swal.fire({
-                title: '¿Qué peluquería querés ver?', input: 'select', inputOptions: opts,
-                inputValue: (list.find(x => x.slug === cur) || list[0]).slug,
-                showCancelButton: true, confirmButtonText: 'Entrar', cancelButtonText: 'Cancelar', confirmButtonColor: '#10b981'
+        // Soporte: lista de peluquerías con buscador, precios y suscripción; se entra a la que se elige
+        function supportPick(list) {
+            try { Swal.close(); } catch (e) {}
+            return new Promise(res => {
+                VGSubs.picker({
+                    db: supApp().firestore(), app: 'peluquerias', titulo: 'Elegí una peluquería', placeholder: 'Buscar peluquería o barbería…',
+                    items: list.map(x => ({ id: x.slug, nombre: x.cat.salonName, sub: [x.cat.address, x.cat.city].filter(Boolean).join(' · '), sid: 'pel-' + x.slug, x })),
+                    onPick: it => res(it.x), onCancel: () => res(null)
+                });
             });
-            if (!sel.isConfirmed) return null;
-            return list.find(x => x.slug === sel.value) || list[0];
         }
         function supportOpen(pick, opts = {}) {
             store.set('ventiun_sup', pick.slug);
