@@ -14,6 +14,7 @@
 </head>
 <body>
 <title>VentiunGo Gestión de turnos</title>
+<link rel="stylesheet" href="tw.css">
 <script src="https://cdn.tailwindcss.com/3.4.17"></script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/js/all.min.js"></script>
@@ -3031,9 +3032,12 @@ window.VGSubs = (function () {
             const q = await supApp().firestore().collection('portales').get();
             const map = {}; let legacy = null;
             q.forEach(d => {
-                const c = d.data().catalog; if (!c || !c.salonName) return;
-                if (d.id === 'phatto') { legacy = { slug: slugOf(c.salonName), cat: c, owner: d.data().owner || null }; return; }
-                if (d.id.indexOf('p-') === 0) map[d.id.slice(2)] = { slug: d.id.slice(2), cat: c, owner: d.data().owner || null };
+                const dd = d.data() || {}, c = dd.catalog && dd.catalog.salonName ? dd.catalog : null;
+                if (d.id === 'phatto') { if (c) legacy = { slug: slugOf(c.salonName), cat: c, owner: dd.owner || null }; return; }
+                if (d.id.indexOf('p-') !== 0) return;
+                // También las cuentas que todavía no publicaron su página (se muestran con el nombre de la cuenta)
+                const slug = d.id.slice(2);
+                map[slug] = { slug, cat: c || { salonName: nombreDeSlug(slug) }, owner: dd.owner || null, sinPublicar: !c };
             });
             if (legacy && !map[legacy.slug]) map[legacy.slug] = legacy;
             let emb = null; try { emb = JSON.parse(document.getElementById('publicCatalog').textContent); } catch (e) {}
@@ -3433,7 +3437,7 @@ window.VGSubs = (function () {
             try { closeAuthModal('loginModal'); } catch (e) {}
             const old = document.getElementById('supPick'); if (old) old.remove();
             const db = supApp().firestore(), nrm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-            const items = list.map(x => ({ id: x.slug, nombre: x.cat.salonName || x.slug, sub: [x.cat.address, x.cat.city].filter(Boolean).join(' · '), logo: x.cat.logo || '', sid: 'pel-' + x.slug, x }))
+            const items = list.map(x => ({ id: x.slug, nombre: x.cat.salonName || x.slug, sub: x.sinPublicar ? 'Todavía no publicó su página' : [x.cat.address, x.cat.city].filter(Boolean).join(' · '), logo: x.cat.logo || '', sid: 'pel-' + x.slug, x }))
                 .sort((a, b) => a.nombre.localeCompare(b.nombre));
             let q = '', subs = null;
             const wrap = document.createElement('div');
@@ -3474,7 +3478,9 @@ window.VGSubs = (function () {
                 });
             });
         }
+        function nombreDeSlug(s) { return String(s || '').split('-').filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || 'Local'; }
         function supportOpen(pick, opts = {}) {
+            if (!pick.cat || !pick.cat.salonName) pick.cat = { salonName: nombreDeSlug(pick.slug) };
             store.set('ventiun_sup', pick.slug);
             PUBLIC_CATALOG = pick.cat;
             const biz = { id: 'soporte', name: pick.cat.salonName, portalId: 'p-' + pick.slug, legacyOwner: pick.owner, email: 'soporte_' + pick.slug, password: null, soporte: true };
