@@ -428,10 +428,12 @@ window.VGSubs = (function () {
     d = d || {};
     var start = tms(d.trialStart) || Date.now();
     var trialEnd = start + (TRIAL_DAYS + (Number(d.trialExtra) || 0)) * DAY;
-    var paid = tms(d.paidUntil), now = Date.now();
-    var state = paid > now ? 'activo' : trialEnd > now ? 'prueba' : 'vencido';
-    var end = state === 'activo' ? paid : trialEnd;
-    return { state: state, trialStart: start, trialEnd: trialEnd, paidUntil: paid, plan: d.plan || '', days: Math.max(0, Math.ceil((end - now) / DAY)), end: end, pagos: d.pagos || [] };
+    var cuenta = d.cuenta || '', desde = tms(d.cuentaDesde);
+    // En pausa los días no corren: se cuentan como si fuera el día en que se pausó
+    var paid = tms(d.paidUntil), now = cuenta === 'pausada' && desde ? desde : Date.now();
+    var base = paid > now ? 'activo' : trialEnd > now ? 'prueba' : 'vencido';
+    var end = base === 'activo' ? paid : trialEnd;
+    return { state: cuenta || base, base: base, cuenta: cuenta, cuentaDesde: desde, trialStart: start, trialEnd: trialEnd, paidUntil: paid, plan: d.plan || '', days: Math.max(0, Math.ceil((end - now) / DAY)), end: end, pagos: d.pagos || [] };
   }
   function plain(d) { var o = {}; for (var k in d) { if (k === 'pagos') continue; var v = d[k]; o[k] = (v && (v.toMillis || v.seconds)) ? tms(v) : v; } return o; }
   function loadCfg(db, force) {
@@ -596,9 +598,25 @@ window.VGSubs = (function () {
     var w = deskEl.el.querySelector('[data-vgs-deskwa]'); if (w) w.onclick = function () { wa('Hola VentiunGo, quiero pasar mi cuenta de ' + (APPS[cur.opts.app] || '') + (cur.opts.nombre ? ' (' + cur.opts.nombre + ')' : '') + ' al plan Pro para usarla en la computadora.'); };
   }
 
+  var CUENTA = {
+    pausada: ['⏸', 'Cuenta en pausa', 'Tu cuenta de VentiunGo está en pausa. Tus datos están guardados y los días de tu plan no corren mientras dure la pausa. Escribinos para reactivarla.'],
+    bloqueada: ['⛔', 'Cuenta bloqueada', 'Tu cuenta de VentiunGo está bloqueada. Tus datos están guardados. Escribinos para resolverlo.'],
+    eliminada: ['🗑️', 'Cuenta dada de baja', 'Esta cuenta fue dada de baja. Si fue un error o querés volver a usar VentiunGo, escribinos.']
+  };
+  function showCuenta(o, st) {
+    if (blockEl && blockEl.kind === st.cuenta && document.body.contains(blockEl.el)) return;
+    hideBlock();
+    var c = CUENTA[st.cuenta] || CUENTA.bloqueada;
+    var m = modal('<div class="vgs-center"><div style="font-size:46px;line-height:1">' + c[0] + '</div><h2 style="margin-top:10px">' + c[1] + '</h2><p class="vgs-mut" style="margin:8px 0 18px">' + h(c[2]) + '</p>' +
+      '<div class="vgs-row" style="justify-content:center"><button class="vgs-btn accent" data-vgs-cwa>Escribir a VentiunGo</button><button class="vgs-btn light" data-vgs-clogout>Cerrar sesión</button></div></div>', { blocking: true });
+    m.kind = st.cuenta; blockEl = m; document.documentElement.style.overflow = 'hidden';
+    m.el.querySelector('[data-vgs-cwa]').onclick = function () { wa('Hola VentiunGo, mi cuenta de ' + (APPS[o.app] || '') + ' ' + (o.nombre || '') + ' figura como "' + c[1].toLowerCase() + '". ¿Me ayudan?'); };
+    m.el.querySelector('[data-vgs-clogout]').onclick = function () { hideBlock(); if (o.onLogout) o.onLogout(); };
+  }
   function apply() {
     if (!cur || !cur.st) return;
-    if (cur.st.state === 'vencido') { pill(null); showPlans(cur.opts, cur.st, true); }
+    if (cur.st.cuenta) { pill(null); showCuenta(cur.opts, cur.st); }
+    else if (cur.st.state === 'vencido') { if (blockEl && blockEl.kind) hideBlock(); pill(null); showPlans(cur.opts, cur.st, true); }
     else { hideBlock(); pill(cur.st); }
     bindPro(); fillTrial(); desk();
     try { document.dispatchEvent(new CustomEvent('vgs:plan', { detail: { tier: tier() } })); } catch (_) {}
@@ -642,6 +660,9 @@ window.VGSubs = (function () {
   function badge(d) {
     css();
     if (!d) return '<span class="vgs-badge vgs-b-nuevo">Sin abrir</span>';
+    if (d.cuenta === 'pausada') return '<span class="vgs-badge" style="background:#fef3c7;color:#92400e">⏸ En pausa</span>';
+    if (d.cuenta === 'bloqueada') return '<span class="vgs-badge vgs-b-vencido">⛔ Bloqueada</span>';
+    if (d.cuenta === 'eliminada') return '<span class="vgs-badge vgs-b-vencido">🗑️ Dada de baja</span>';
     var st = compute(d);
     if (st.state === 'activo') return '<span class="vgs-badge vgs-b-activo">Pagó hasta ' + fdate(st.paidUntil) + '</span>';
     if (st.state === 'prueba') return '<span class="vgs-badge vgs-b-prueba">Prueba · ' + st.days + ' días</span>';
@@ -667,11 +688,26 @@ window.VGSubs = (function () {
         '<div class="vgs-row" style="margin-top:10px"><label class="vgs-mut" for="vgs-until">Pagó hasta</label><input id="vgs-until" type="date" class="vgs-in" value="' + (st && st.paidUntil ? new Date(st.paidUntil - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10) : '') + '"><button class="vgs-btn sm light" data-vgs-setdate>Guardar fecha</button></div>' +
         '<div class="vgs-row" style="margin-top:10px"><button class="vgs-btn sm light" data-vgs-trial>+15 días de prueba</button>' + (st && st.paidUntil ? '<button class="vgs-btn sm light" data-vgs-unpay>Quitar pago</button>' : '') + '<button class="vgs-btn sm light" data-vgs-cfg>Precios y links de pago</button></div>' +
         (pagos.length ? '<hr class="vgs-sep"><p style="font-weight:700;margin-bottom:6px">Últimos pagos registrados</p><table class="vgs-tbl"><tr><th>Fecha</th><th>Plan</th><th>Hasta</th></tr>' + pagos.map(function (x) { return '<tr><td>' + fdate(x.fecha) + '</td><td>' + h(x.plan === 'manual' ? 'Fecha manual' : planLabel(x.plan)) + '</td><td>' + fdate(x.hasta) + '</td></tr>'; }).join('') + '</table>' : '') +
+        cuentaHTML() +
         '<p class="vgs-msg ' + (ok ? 'ok' : msg ? 'err' : '') + '">' + h(msg || '') + '</p>';
       if (!m) m = modal(html); else m.set(html);
       bind();
     }
+    function cuentaHTML() {
+      var cu = data && data.cuenta || '', red = 'style="background:#dc2626;border-color:#dc2626;color:#fff"';
+      var nom = { pausada: '⏸ En pausa', bloqueada: '⛔ Bloqueada', eliminada: '🗑️ Dada de baja' }[cu];
+      return '<hr class="vgs-sep"><p style="font-weight:700;margin:6px 0">Estado de la cuenta</p>' +
+        '<p class="vgs-mut" style="margin-bottom:8px">' + (cu ? '<b>' + nom + '</b> desde el ' + fdate(tms(data.cuentaDesde)) : '✅ Activa') + '</p>' +
+        '<div class="vgs-row">' +
+        (cu === 'pausada' ? '<button class="vgs-btn sm accent" data-vgs-reac>▶ Reactivar</button>'
+          : cu === 'bloqueada' ? '<button class="vgs-btn sm accent" data-vgs-reac>🔓 Desbloquear</button>'
+          : cu === 'eliminada' ? '<button class="vgs-btn sm light" data-vgs-reac>↩ Volver a habilitar</button>'
+          : '<button class="vgs-btn sm light" data-vgs-pause>⏸ Pausar</button><button class="vgs-btn sm light" data-vgs-block>⛔ Bloquear</button>') +
+        (cu !== 'eliminada' && o.onEliminar ? '<button class="vgs-btn sm" ' + red + ' data-vgs-del>🗑️ Eliminar cuenta</button>' : '') + '</div>' +
+        '<p class="vgs-mut" style="font-size:12.5px;margin-top:8px"><b>Pausar:</b> no puede usar la app, su página no toma turnos y los días del plan no corren. <b>Bloquear:</b> lo mismo, pero los días siguen corriendo. <b>Eliminar:</b> borra su página y los datos guardados en la nube; no se puede deshacer.</p>';
+    }
     function base() { return { app: o.app, ref: o.sid, nombre: String(o.nombre || '').slice(0, 80) }; }
+    function estado(cu) { if (o.onEstado) { try { o.onEstado(cu); } catch (_) {} } }
     function save(patch, okMsg) {
       var p = Object.assign(base(), patch);
       if (!data || !data.trialStart) p.trialStart = firebase.firestore.FieldValue.serverTimestamp();
@@ -699,6 +735,35 @@ window.VGSubs = (function () {
       var tr = el.querySelector('[data-vgs-trial]'); if (tr) tr.onclick = function () { save({ trialExtra: (Number(data && data.trialExtra) || 0) + 15 }, 'Se sumaron 15 días de prueba.'); };
       var up = el.querySelector('[data-vgs-unpay]'); if (up) up.onclick = function () { if (confirm('¿Quitar el pago? La cuenta vuelve al estado de la prueba (o vencida).')) save({ paidUntil: firebase.firestore.FieldValue.delete(), plan: firebase.firestore.FieldValue.delete() }, 'Pago quitado.'); };
       var cf = el.querySelector('[data-vgs-cfg]'); if (cf) cf.onclick = function () { plansEditor(o.db); };
+      var FV = firebase.firestore.FieldValue;
+      var pa = el.querySelector('[data-vgs-pause]'); if (pa) pa.onclick = function () {
+        if (!confirm('¿Pausar la cuenta de ' + o.nombre + '? No va a poder usar la app, su página no toma turnos y los días del plan quedan congelados hasta que la reactives.')) return;
+        save({ cuenta: 'pausada', cuentaDesde: ts(Date.now()) }, 'Cuenta en pausa.').then(function () { estado('pausada'); });
+      };
+      var bl = el.querySelector('[data-vgs-block]'); if (bl) bl.onclick = function () {
+        if (!confirm('¿Bloquear la cuenta de ' + o.nombre + '? No va a poder usar la app y su página no toma turnos. Los días del plan siguen corriendo.')) return;
+        save({ cuenta: 'bloqueada', cuentaDesde: ts(Date.now()) }, 'Cuenta bloqueada.').then(function () { estado('bloqueada'); });
+      };
+      var re = el.querySelector('[data-vgs-reac]'); if (re) re.onclick = function () {
+        var p = { cuenta: FV.delete(), cuentaDesde: FV.delete() }, desde = tms(data.cuentaDesde), msg = 'Cuenta activa de nuevo.';
+        if (data.cuenta === 'pausada' && desde) {
+          // Los días que estuvo en pausa se le devuelven
+          var delta = Math.max(0, Date.now() - desde);
+          if (data.trialStart) p.trialStart = ts(tms(data.trialStart) + delta);
+          if (tms(data.paidUntil) > desde) p.paidUntil = ts(tms(data.paidUntil) + delta);
+          msg = 'Cuenta activa de nuevo. Se le devolvieron ' + Math.round(delta / DAY) + ' días de pausa.';
+        }
+        save(p, msg).then(function () { estado(''); });
+      };
+      var de = el.querySelector('[data-vgs-del]'); if (de) de.onclick = function () {
+        var r = prompt('Esto borra la página y los datos de ' + o.nombre + ' guardados en la nube, y no se puede deshacer.\n\nPara confirmar, escribí el nombre: ' + o.nombre);
+        if (r == null) return;
+        if (String(r).trim().toLowerCase() !== String(o.nombre).trim().toLowerCase()) return render('El nombre no coincide: no se eliminó nada.');
+        render('Eliminando…', true);
+        save({ cuenta: 'eliminada', cuentaDesde: ts(Date.now()) }, 'Eliminando…').then(function () { return o.onEliminar(); })
+          .then(function () { render('Cuenta eliminada: se borraron su página y sus datos en la nube.', true); if (o.onChange) o.onChange(); },
+            function () { render('Se marcó como dada de baja, pero no se pudieron borrar todos los datos. Probá de nuevo.'); });
+      };
     }
     render('Cargando…', true);
     Promise.all([ref.get(), loadCfg(o.db)]).then(function (r) { data = r[0].exists ? r[0].data() : null; render(); }, function () { render('No se pudo leer la suscripción.'); });
@@ -2910,6 +2975,7 @@ window.VGSubs = (function () {
                 phoneAccess: 1,
                 logo: settings.logo || '',
                 cover: settings.cover || '',
+                ...(settings.pagePaused ? { pausada: true } : {}),
                 publishedAt: new Date().toISOString()
             };
         }
@@ -2928,7 +2994,7 @@ window.VGSubs = (function () {
 
         function catalogKey(c) {
             if (!c) return '';
-            const { publishedAt, members: _m, busy: _b, ...rest } = c;
+            const { publishedAt, members: _m, busy: _b, estadoSoporte: _e, ...rest } = c;
             return JSON.stringify(rest);
         }
         // Catálogo para publicar: agrega los socios activos, cifrados con su propio código
@@ -3473,10 +3539,24 @@ window.VGSubs = (function () {
                         wrap.remove(); res(null); setTimeout(() => location.reload(), 300); return;
                     }
                     const it = items.find(x => x.id === (b.getAttribute('data-sp-sub') || b.getAttribute('data-sp-in'))); if (!it) return;
-                    if (b.hasAttribute('data-sp-sub')) return VGSubs.admin({ db, app: 'peluquerias', sid: it.sid, nombre: it.nombre, onChange: cargar });
+                    if (b.hasAttribute('data-sp-sub')) return VGSubs.admin({ db, app: 'peluquerias', sid: it.sid, nombre: it.nombre, onChange: cargar,
+                        onEstado: est => supPortalEstado(it.id, est), onEliminar: () => supEliminarPeluqueria(it.id) });
                     wrap.remove(); res(it.x);
                 });
             });
+        }
+        // Soporte: refleja en la página de clientes si la cuenta está en pausa o bloqueada
+        async function supPortalEstado(slug, est) {
+            const ref = supApp().firestore().collection('portales').doc('p-' + slug);
+            const sn = await ref.get(); if (!sn.exists || !sn.data().catalog) return;
+            await ref.update({ 'catalog.estadoSoporte': est ? est : firebase.firestore.FieldValue.delete() });
+        }
+        // Soporte: borra la página, los datos del panel y los pedidos de una peluquería
+        async function supEliminarPeluqueria(slug) {
+            const ref = supApp().firestore().collection('portales').doc('p-' + slug);
+            try { await ref.collection('privado').doc('datos').delete(); } catch (e) {}
+            try { const q = await ref.collection('pedidos').get(); await Promise.all(q.docs.map(d => d.ref.delete())); } catch (e) {}
+            await ref.delete();
         }
         function nombreDeSlug(s) { return String(s || '').split('-').filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || 'Local'; }
         function supportOpen(pick, opts = {}) {
@@ -3551,6 +3631,7 @@ window.VGSubs = (function () {
                 const prevSn = await pdoc.get(); const prevData = prevSn.exists ? prevSn.data() : {};
                 if (sup) owner = prevData.owner || currentBusiness.legacyOwner || null;
                 const clean = catalog ? JSON.parse(JSON.stringify(catalog)) : null;
+                if (clean && prevData.catalog && prevData.catalog.estadoSoporte) clean.estadoSoporte = prevData.catalog.estadoSoporte;
                 const docData = { owner, catalog: clean, updatedAt: new Date().toISOString() };
                 if (prevData.ownerEmail) docData.ownerEmail = prevData.ownerEmail;   // no perder con qué cuenta entra el dueño
                 await pdoc.set(docData);
@@ -3607,6 +3688,10 @@ window.VGSubs = (function () {
                             <p class="text-xs text-slate-400 mt-1">Es la página principal del link. Cualquiera ve servicios y precios; tus socios ingresan con su celular, eligen día y horario, y te mandan el pedido armado por WhatsApp. Vos lo confirmás y lo cargás en la Agenda.</p>
                         </div>
                         ${status}
+                        ${PUBLIC_CATALOG ? `<div class="flex flex-wrap items-center gap-3 p-4 rounded-xl border ${settings.pagePaused ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-200'}">
+                            <div class="min-w-0 flex-1 text-xs ${settings.pagePaused ? 'text-amber-800' : 'text-slate-600'}"><strong class="block mb-0.5">${settings.pagePaused ? '⏸ Tu página está en pausa' : 'Pausar la página'}</strong>${settings.pagePaused ? 'Tus clientes ven "Volvemos pronto" y no pueden pedir turnos. Reactivala cuando termines los cambios.' : '¿Estás haciendo cambios? Pausala: tus clientes van a ver "Volvemos pronto" y no van a poder pedir turnos hasta que la reactives.'}</div>
+                            <button id="cfgPauseBtn" type="button" class="shrink-0 px-4 py-2.5 rounded-xl text-xs font-bold transition ${settings.pagePaused ? 'bg-emerald-500 hover:bg-emerald-600 text-white' : 'bg-amber-400 hover:bg-amber-300 text-amber-900'}">${settings.pagePaused ? '▶ Reactivar página' : '⏸ Pausar página'}</button>
+                        </div>` : ''}
                         <div class="grid sm:grid-cols-2 gap-4">
                             <div class="sm:col-span-2">
                                 <span class="block text-xs font-bold text-slate-500 mb-1">LOGO DEL LOCAL</span>
@@ -3840,6 +3925,16 @@ window.VGSubs = (function () {
                 });
                 if (ok.isConfirmed) publishPublicPage(await buildCatalogForPublish());
             });
+            document.getElementById('cfgPauseBtn')?.addEventListener('click', async () => {
+                const pausar = !settings.pagePaused;
+                if (pausar) {
+                    const ok = await Swal.fire({ title: '¿Pausar la página de clientes?', text: 'Mientras esté en pausa, quien abra tu link va a ver "Volvemos pronto" y no va a poder pedir turnos. Tu panel sigue funcionando normal.', showCancelButton: true, confirmButtonText: 'Pausar', cancelButtonText: 'Cancelar', confirmButtonColor: '#f59e0b' });
+                    if (!ok.isConfirmed) return;
+                }
+                settings.pagePaused = pausar; saveBusinessData();
+                const done = await publishPublicPage(await buildCatalogForPublish(), { tab: 'publicPage', toast: pausar ? 'Página en pausa: tus clientes ven "Volvemos pronto"' : 'Página reactivada: tus clientes ya pueden pedir turnos' });
+                if (done !== true) { settings.pagePaused = !pausar; saveBusinessData(); }
+            });
             document.getElementById('cfgUnpublishBtn')?.addEventListener('click', async () => {
                 const ok = await Swal.fire({
                     title: '¿Quitar la página de clientes?',
@@ -3857,6 +3952,18 @@ window.VGSubs = (function () {
         function renderPublicSite(cat, { preview, local, member: initialMember }) {
             const plainCodes = preview || local;
             const root = document.getElementById('appRoot');
+            if (!preview && (cat.pausada || cat.estadoSoporte)) {
+                const sop = !!cat.estadoSoporte;
+                root.innerHTML = `<div class="min-h-screen flex items-center justify-center p-6 bg-slate-50"><div class="max-w-md w-full bg-white rounded-3xl shadow-sm border border-slate-200/60 p-8 text-center space-y-4">`
+                    + (cat.logo ? `<img src="${esc(cat.logo)}" alt="" class="w-24 h-24 rounded-3xl object-cover mx-auto border border-slate-200">` : `<div class="w-24 h-24 rounded-3xl bg-emerald-500 text-white flex items-center justify-center mx-auto text-3xl"><i class="fas fa-scissors"></i></div>`)
+                    + `<h1 class="text-2xl font-extrabold text-slate-900">${esc(cat.salonName)}</h1><p class="text-4xl">${sop ? '🔒' : '🛠️'}</p>`
+                    + `<p class="text-slate-600 leading-relaxed">${sop ? 'Esta página no está disponible por el momento.' : '<b>Volvemos pronto.</b> Estamos haciendo cambios en nuestra página; volvé en un rato para pedir tu turno.'}</p>`
+                    + (!sop && cat.whatsapp ? `<a class="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold" target="_blank" rel="noopener" href="https://wa.me/${waNumber(cat.whatsapp)}"><i class="fab fa-whatsapp"></i> Escribinos por WhatsApp</a>` : '')
+                    + (clientView && clientView.salons && clientView.salons.length > 1 ? `<div><button id="backHomeBtn" type="button" class="text-sm font-semibold text-emerald-600 hover:underline">Elegir otra peluquería</button></div>` : '')
+                    + `</div></div>`;
+                document.getElementById('backHomeBtn')?.addEventListener('click', () => { clientView = null; renderApp(); window.scrollTo(0, 0); });
+                return;
+            }
             const reqKey = 'ventiun_client_requests_' + cat.salonName;
             const codeKey = 'ventiun_member_code_' + cat.salonName;
             let member = null;   // { no, name } del socio que ingresó
