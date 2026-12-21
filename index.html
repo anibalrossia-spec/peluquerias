@@ -1692,6 +1692,8 @@ window.VGSubs = (function () {
                 let portalCat = PUBLIC_CATALOG, portalLocal = false;
                 if (!portalCat) { portalCat = localCatalog(); portalLocal = !!portalCat; }
                 const portalSaved = portalCat && !portalLocal ? (store.get(MEMBER_PHONE_KEY) || store.get('ventiun_member_code_' + portalCat.salonName)) : '';
+                // Link de un local (?l=...) con alta libre: el cliente se puede hacer socio solo
+                const portalJoin = !!(portalCat && !portalLocal && !portalCat.altaCerrada && /[?&]l=/.test(location.search));
                 root.innerHTML = `
                     <div class="min-h-screen bg-white flex flex-col">
                         <nav class="max-w-5xl w-full mx-auto px-4 sm:px-6 py-5 flex items-center justify-between gap-3 border-b border-slate-100">
@@ -1720,6 +1722,7 @@ window.VGSubs = (function () {
                                     <label class="flex items-center justify-center gap-2 text-xs text-slate-500"><input id="portalRemember" type="checkbox" class="accent-emerald-500" checked> Recordarme en este dispositivo</label>
                                     <p id="portalMsg" class="text-sm text-rose-600" hidden></p>
                                 </form>
+                                ${portalJoin ? `<div class="mt-6 pt-6 border-t border-slate-100"><p class="text-sm text-slate-500">¿Todavía no sos socio de <strong class="text-slate-700">${esc(portalCat.salonName)}</strong>?</p><button id="portalJoin" type="button" class="mt-3 w-full py-3.5 rounded-2xl border-2 border-emerald-500 text-emerald-600 font-bold hover:bg-emerald-50 transition"><i class="fas fa-user-plus mr-1"></i> Quiero ser socio</button></div>` : ''}
                                 ${portalCat ? '' : '<p class="mt-6 text-sm text-slate-400">El portal todavía no está habilitado. Volvé a entrar más tarde.</p>'}
                                 <section class="mt-10 text-left rounded-2xl bg-white border border-slate-200 p-6"><h2 class="text-xl font-extrabold text-slate-900">¿Tenés un negocio con turnos?</h2><p class="mt-2 text-sm text-slate-500">Creá la cuenta de tu negocio o iniciá sesión para dar turnos online, organizar tu agenda y también ofrecer productos para vender.</p><button type="button" onclick="pelAcceso()" class="mt-5 w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold transition">Crear cuenta o iniciar sesión</button></section>
                             </div>
@@ -2976,6 +2979,7 @@ window.VGSubs = (function () {
                 logo: settings.logo || '',
                 cover: settings.cover || '',
                 ...(settings.pagePaused ? { pausada: true } : {}),
+                ...(settings.altaCerrada ? { altaCerrada: true } : {}),
                 publishedAt: new Date().toISOString()
             };
         }
@@ -3692,6 +3696,10 @@ window.VGSubs = (function () {
                             <div class="min-w-0 flex-1 text-xs ${settings.pagePaused ? 'text-amber-800' : 'text-slate-600'}"><strong class="block mb-0.5">${settings.pagePaused ? '⏸ Tu página está en pausa' : 'Pausar la página'}</strong>${settings.pagePaused ? 'Tus clientes ven "Volvemos pronto" y no pueden pedir turnos. Reactivala cuando termines los cambios.' : '¿Estás haciendo cambios? Pausala: tus clientes van a ver "Volvemos pronto" y no van a poder pedir turnos hasta que la reactives.'}</div>
                             <button id="cfgPauseBtn" type="button" class="shrink-0 px-4 py-2.5 rounded-xl text-xs font-bold transition ${settings.pagePaused ? 'bg-emerald-500 hover:bg-emerald-600 text-white' : 'bg-amber-400 hover:bg-amber-300 text-amber-900'}">${settings.pagePaused ? '▶ Reactivar página' : '⏸ Pausar página'}</button>
                         </div>` : ''}
+                        <label class="flex items-start gap-3 p-4 rounded-xl border bg-slate-50 border-slate-200 cursor-pointer">
+                            <input id="cfgAltaLibre" type="checkbox" class="mt-0.5 w-4 h-4 accent-emerald-500" ${settings.altaCerrada ? '' : 'checked'}>
+                            <span class="min-w-0 flex-1 text-xs text-slate-600"><strong class="block mb-0.5">Que se hagan socios solos</strong>Quien entra a tu link puede tocar «Quiero ser socio», dejar su nombre y celular y pedir turno en el momento. Aparece solo en tu lista de Socios.</span>
+                        </label>
                         <div class="grid sm:grid-cols-2 gap-4">
                             <div class="sm:col-span-2">
                                 <span class="block text-xs font-bold text-slate-500 mb-1">LOGO DEL LOCAL</span>
@@ -3925,6 +3933,13 @@ window.VGSubs = (function () {
                 });
                 if (ok.isConfirmed) publishPublicPage(await buildCatalogForPublish());
             });
+            document.getElementById('cfgAltaLibre')?.addEventListener('change', async e => {
+                settings.altaCerrada = !e.target.checked; saveBusinessData();
+                const txt = settings.altaCerrada ? 'Listo: los socios nuevos los agregás vos' : 'Listo: tus clientes ya pueden hacerse socios solos';
+                if (!PUBLIC_CATALOG) return Swal.fire({ title: txt, icon: 'success', toast: true, position: 'top-end', showConfirmButton: false, timer: 2500 });
+                const ok = await publishPublicPage(await buildCatalogForPublish(), { quiet: true, tab: 'publicPage', title: 'Actualizando tu página…', toast: txt });
+                if (!ok) Swal.fire({ title: 'No se pudo actualizar la página', text: 'Publicala desde «Página de clientes».', icon: 'warning', toast: true, position: 'top-end', showConfirmButton: false, timer: 4000 });
+            });
             document.getElementById('cfgPauseBtn')?.addEventListener('click', async () => {
                 const pausar = !settings.pagePaused;
                 if (pausar) {
@@ -4095,7 +4110,8 @@ window.VGSubs = (function () {
                                     </label>
                                     <p id="gateMsg" class="mt-3 text-xs text-rose-600" hidden></p>
                                     ${plainCodes ? '<p class="mt-3 text-[11px] text-slate-400">Desde este dispositivo podés probar con el celular de cualquier socio activo.</p>' : ''}
-                                    ${cat.whatsapp ? `<p class="mt-4 pt-4 border-t border-slate-100 text-xs text-slate-500">¿Todavía no sos socio? Pedilo por WhatsApp: <a class="font-semibold text-emerald-600 hover:underline" target="_blank" rel="noopener" href="https://wa.me/${waNumber(cat.whatsapp)}?text=${encodeURIComponent('¡Hola! Quiero hacerme socio de ' + cat.salonName + ' para pedir turnos.')}">${esc(waDisplay)}</a></p>` : ''}
+                                    ${!cat.altaCerrada ? `<div class="mt-4 pt-4 border-t border-slate-100"><p class="text-xs text-slate-500 mb-2">¿Todavía no sos socio? Hacete socio ahora y pedí tu turno en el momento.</p><button id="gateJoin" type="button" class="w-full px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-bold transition"><i class="fas fa-user-plus mr-1"></i> Quiero ser socio</button></div>`
+                                        : cat.whatsapp ? `<p class="mt-4 pt-4 border-t border-slate-100 text-xs text-slate-500">¿Todavía no sos socio? Pedilo por WhatsApp: <a class="font-semibold text-emerald-600 hover:underline" target="_blank" rel="noopener" href="https://wa.me/${waNumber(cat.whatsapp)}?text=${encodeURIComponent('¡Hola! Quiero hacerme socio de ' + cat.salonName + ' para pedir turnos.')}">${esc(waDisplay)}</a></p>` : ''}
                                 </div>
 
                                 <div id="pubBooking" hidden>
@@ -4238,7 +4254,7 @@ window.VGSubs = (function () {
                     `• Servicio: ${svc ? `${svc.name} (${fmt(svc.price)})` : '—'}`,
                     `• Profesional: ${stylist ? stylist.name : 'Sin preferencia'}`,
                     `• Día: ${when ? `${fmtLongDate(when)} a las ${time} h` : '—'}`,
-                    `• Socio: N° ${member ? member.no : '—'} – ${name || '—'}`
+                    member && !member.no ? `• Socio nuevo: ${name}${member.phone ? ` (cel. ${member.phone})` : ''}` : `• Socio: N° ${member ? member.no : '—'} – ${name || '—'}`
                 ];
                 const items = cartItems();
                 if (items.length) {
@@ -4409,7 +4425,7 @@ window.VGSubs = (function () {
                 member = m;
                 $('pubGate').hidden = !!m;
                 $('pubBooking').hidden = !m;
-                if (m) { $('memName').textContent = m.name; $('memNo').textContent = m.no; }
+                if (m) { $('memName').textContent = m.name; const mn = $('memNo'); if (mn) { if (m.no) mn.textContent = m.no; else mn.parentElement.textContent = 'Socio nuevo'; } }
                 refreshMessage();
             }
             async function tryCode(code, { remember, silent }) {
@@ -4437,6 +4453,16 @@ window.VGSubs = (function () {
                 e.preventDefault();
                 tryCode($('gateCode').value, { remember: $('gateRemember').checked, silent: false });
             });
+            // Hacerse socio solo, sin esperar al local
+            $('gateJoin')?.addEventListener('click', async () => {
+                if (preview) return Swal.fire({ title: 'Vista previa', text: 'En tu página real, la persona queda como socio y puede pedir turno en el momento. Te aparece en Socios.', icon: 'info', confirmButtonColor: '#10b981' });
+                const r = await selfJoin(cat, pedPid.replace(/^p-/, ''));
+                if (!r) return;
+                store.set(codeKey, r.pk);
+                showMember(r.member);
+                Swal.fire({ title: r.nuevo ? '¡Listo, ya sos socio!' : '¡Ya sos socio!', text: r.nuevo ? 'Elegí el servicio, el día y el horario para pedir tu turno.' : `Te encontramos, ${r.member.name}. Ya podés pedir tu turno.`, icon: 'success', confirmButtonColor: '#10b981' })
+                    .then(() => document.getElementById('pedir')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+            });
             $('memLogout').addEventListener('click', () => { store.del(codeKey); if (clientView && clientView.salons) { clientView.salons.forEach(s => store.del('ventiun_member_code_' + s.cat.salonName)); store.del(MEMBER_PHONE_KEY); } clientView = null; renderApp(); window.scrollTo(0, 0); });
             $('memSwitch')?.addEventListener('click', switchSalon);
             $('backHomeBtn')?.addEventListener('click', () => { clientView = null; renderApp(); window.scrollTo(0, 0); });
@@ -4461,7 +4487,7 @@ window.VGSubs = (function () {
                     const reg = { id: 'r' + Date.now(), rid, estado: 'pendiente', service: c.svc.name, stylist: c.stylist ? c.stylist.name : '', stylistId: c.stylist ? c.stylist.id : null, dateTime: c.when.toISOString(), items: c.items.map(x => `${x.qty} × ${x.name}`).join(', ') };
                     const list = loadRequests(); list.push(reg); saveRequests(list);
                     const ref = pedRef(rid);
-                    if (ref) ref.set({ estado: 'pendiente', token: c.token, servicio: reg.service, profesional: reg.stylist, fecha: reg.dateTime, socio: member ? member.no : 0, nombre: member ? member.name : '', items: reg.items, reemplaza: prev && prev.rid ? prev.rid : '', creado: new Date().toISOString() }).catch(e => console.warn('pedido', e));
+                    if (ref) ref.set({ estado: 'pendiente', token: c.token, servicio: reg.service, profesional: reg.stylist, fecha: reg.dateTime, socio: member ? member.no : 0, nombre: member ? member.name : '', telefono: member && member.phone ? member.phone : '', items: reg.items, reemplaza: prev && prev.rid ? prev.rid : '', creado: new Date().toISOString() }).catch(e => console.warn('pedido', e));
                     if (prev) marcarCancelado(prev, 'cambio');
                     editReq = null; nextRid = nuevoRid();
                     setTimeout(() => { const b = $('pubEditBanner'); if (b) b.classList.add('hidden'); Object.keys(cart).forEach(k => delete cart[k]); renderCart(); renderRequests(); refreshTimes(); refreshMessage(); }, 300);
@@ -4567,6 +4593,8 @@ window.VGSubs = (function () {
             const cands = phoneCands(raw, ref);
             if (local) { const m = members.find(x => x.active && cands.includes(phoneKey(x.phone, settings.whatsapp))); return m ? { no: m.no, name: m.name } : null; }
             for (const k of cands) { const f = await openMember('T' + k, cat); if (f) return f; }
+            // Se hizo socio solo desde este celular y el local todavía no actualizó la página
+            try { const sm = JSON.parse(store.get('ventiun_selfmember_' + (cat && cat.salonName)) || 'null'); if (sm && cands.includes(sm.phone)) return { no: 0, name: sm.name, phone: sm.phone }; } catch (e) {}
             return null;
         }
         async function openMember(code, cat) {
@@ -4616,6 +4644,43 @@ window.VGSubs = (function () {
         const MEMBER_PHONE_KEY = 'ventiun_member_phone';
         const LAST_SALON_KEY = 'ventiun_member_last_salon';
         // Todas las peluquerías publicadas donde ese celular es socio
+        // Alta de socio sin aprobación: pide nombre y celular, lo deja anotado para el local y entra enseguida
+        async function selfJoin(cat, slug) {
+            const cls = 'w-full border border-slate-200 rounded-xl p-3 text-base';
+            const r = await Swal.fire({
+                title: 'Hacete socio',
+                html: `<p class="text-sm text-slate-500 mb-4">de <strong>${esc(cat.salonName)}</strong>. Con tu celular vas a poder pedir turno cuando quieras.</p>
+                    <div class="text-left space-y-3">
+                        <div><label for="sjName" class="block text-xs font-bold text-slate-500 mb-1">NOMBRE Y APELLIDO</label><input id="sjName" class="${cls}" maxlength="60" autocomplete="name" placeholder="Ana Pérez"></div>
+                        <div><label for="sjPhone" class="block text-xs font-bold text-slate-500 mb-1">CELULAR (WHATSAPP)</label><input id="sjPhone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" class="${cls}" placeholder="341 555 1234"></div>
+                    </div>`,
+                showCancelButton: true,
+                confirmButtonText: 'Hacerme socio',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#10b981',
+                preConfirm: () => {
+                    const name = document.getElementById('sjName').value.trim().replace(/\s+/g, ' ');
+                    const pk = phoneCands(document.getElementById('sjPhone').value.trim(), cat.whatsapp)[0];
+                    if (name.length < 3) { Swal.showValidationMessage('Escribí tu nombre y apellido.'); return false; }
+                    if (!pk) { Swal.showValidationMessage('Escribí el celular con código de área, por ejemplo 341 555 1234.'); return false; }
+                    return { name, pk };
+                }
+            });
+            if (!r.isConfirmed || !r.value) return null;
+            const { name, pk } = r.value;
+            let ya = null;
+            try { ya = await findMember(pk, cat, false); } catch (e) { ya = null; }
+            if (ya) return { member: ya, pk, nuevo: false };
+            if (!fbInit()) { Swal.fire('Sin conexión', 'Revisá internet y probá de nuevo.', 'error'); return null; }
+            const a = new Uint8Array(12); crypto.getRandomValues(a);
+            const rid = 'alta' + Array.from(a, b => b.toString(36).padStart(2, '0')).join('').slice(0, 20);
+            Swal.fire({ title: 'Registrando…', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+            try { await FB_DB.collection('portales').doc('p-' + slug).collection('pedidos').doc(rid).set({ estado: 'pendiente', tipo: 'alta', nombre: name, telefono: pk, creado: new Date().toISOString() }); }
+            catch (e) { console.warn('alta', e); Swal.fire('No se pudo registrar', 'Probá de nuevo en un momento.', 'error'); return null; }
+            Swal.close();
+            store.set('ventiun_selfmember_' + cat.salonName, JSON.stringify({ name, phone: pk }));
+            return { member: { no: 0, name, phone: pk }, pk, nuevo: true };
+        }
         async function memberSalons(raw, cat) {
             const cats = {};
             if (cat) cats[slugOf(cat.salonName)] = cat;
@@ -4702,6 +4767,15 @@ window.VGSubs = (function () {
             const msg = document.getElementById('portalMsg');
             const btn = document.getElementById('portalBtn');
             if (!form || !cat) return;
+            document.getElementById('portalJoin')?.addEventListener('click', async () => {
+                const slug = window.VENTIUN_PORTAL_SLUG || slugOf(cat.salonName);
+                const r = await selfJoin(cat, slug);
+                if (!r) return;
+                store.set(MEMBER_PHONE_KEY, r.pk);
+                enterSalon({ slug, cat, member: r.member }, [{ slug, cat, member: r.member }], r.pk, true, false);
+                Swal.fire({ title: r.nuevo ? '¡Listo, ya sos socio!' : '¡Ya sos socio!', text: r.nuevo ? 'Elegí el servicio, el día y el horario para pedir tu turno.' : `Te encontramos, ${r.member.name}. Ya podés pedir tu turno.`, icon: 'success', confirmButtonColor: '#10b981' })
+                    .then(() => document.getElementById('pedir')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+            });
             form.addEventListener('submit', async e => {
                 e.preventDefault();
                 msg.hidden = true;
@@ -4828,7 +4902,7 @@ window.VGSubs = (function () {
                     <div class="flex flex-wrap items-start justify-between gap-3 mb-5">
                         <div class="min-w-0">
                             <h2 class="text-lg font-bold text-slate-800">Socios</h2>
-                            <p class="text-xs text-slate-400 mt-1">Cada socio pide turno desde la página de clientes escribiendo su número de celular. Sin ser socio se ven los precios, pero no se puede pedir turno.</p>
+                            <p class="text-xs text-slate-400 mt-1">Cada socio pide turno desde la página de clientes escribiendo su número de celular. Si tenés activado «Que se hagan socios solos» (en Página de clientes), cualquiera puede anotarse desde tu link y aparece acá.</p>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
                             <button type="button" onclick="pelShareApp()" class="bg-emerald-500 hover:bg-emerald-600 text-white font-bold px-4 py-2.5 rounded-xl text-xs transition shadow-sm"><i class="fas fa-share-nodes mr-1"></i> Compartir la app</button>
@@ -5058,10 +5132,41 @@ window.VGSubs = (function () {
             if (!rid || !fbInit() || !currentBusiness || currentBusiness.soporte) return;
             pedidoRef(rid).set({ estado, quien: quien || 'local', actualizado: new Date().toISOString() }, { merge: true }).catch(e => console.warn('pedido', e));
         }
-        let pedidosUnsub = null;
+        let pedidosUnsub = null, altasUnsub = null;
         function pedidosWatch(slug) {
             if (pedidosUnsub) { try { pedidosUnsub(); } catch (e) {} pedidosUnsub = null; }
+            if (altasUnsub) { try { altasUnsub(); } catch (e) {} altasUnsub = null; }
             if (!fbInit()) return;
+            // Socios que se anotaron solos desde la página: se suman a la lista y se actualiza la página
+            altasUnsub = FB_DB.collection('portales').doc('p-' + slug).collection('pedidos').where('tipo', '==', 'alta').onSnapshot(qs => {
+                if (!currentBusiness || currentBusiness.soporte || bizSlug(currentBusiness) !== slug || qs.empty) return;
+                const nuevos = [];
+                qs.forEach(d => {
+                    const p = d.data() || {};
+                    const name = String(p.nombre || '').trim().slice(0, 60);
+                    const pk = phoneKey(p.telefono, settings.whatsapp);
+                    if (name && pk && !members.some(x => phoneKey(x.phone, settings.whatsapp) === pk)) {
+                        const no = settings.nextMemberNo || (Math.max(0, ...members.map(m => m.no)) + 1);
+                        members.push({ id: Date.now() + nuevos.length, no, name, phone: pk, code: genCode(), active: true, createdAt: p.creado || new Date().toISOString(), origen: 'pagina' });
+                        settings.nextMemberNo = no + 1;
+                        nuevos.push(`${name} (N° ${no})`);
+                    }
+                    d.ref.delete().catch(() => {});
+                });
+                if (!nuevos.length) return;
+                touchMembers();
+                const txt = nuevos.length > 1 ? `${nuevos.length} socios nuevos desde tu página` : `Nuevo socio desde tu página: ${nuevos[0]}`;
+                if (PUBLIC_CATALOG) {
+                    clearTimeout(window.__altaTimer);
+                    window.__altaTimer = setTimeout(async () => {
+                        const ok = await publishPublicPage(await buildCatalogForPublish(), { quiet: true, tab: window.__curTab, title: 'Agregando socios nuevos…', toast: txt });
+                        if (!ok) Swal.fire({ title: txt, text: 'Publicá tu página para que pueda entrar desde cualquier celular.', icon: 'info', toast: true, position: 'top-end', showConfirmButton: false, timer: 4000 });
+                    }, 600);
+                } else {
+                    try { renderApp(window.__curTab); } catch (e) {}
+                    Swal.fire({ title: txt, icon: 'success', toast: true, position: 'top-end', showConfirmButton: false, timer: 3500 });
+                }
+            }, e => console.warn('altas', e));
             pedidosUnsub = FB_DB.collection('portales').doc('p-' + slug).collection('pedidos').where('estado', '==', 'cancelado').onSnapshot(qs => {
                 if (!currentBusiness || bizSlug(currentBusiness) !== slug) return;
                 const avisos = [];
@@ -5137,15 +5242,17 @@ window.VGSubs = (function () {
             const stylistId = parseInt(pi) ? parseInt(pi) : null;
             const stylist = stylistId ? staff.find(x => x.id === stylistId) : null;
             const start = new Date(+Y, +Mo - 1, +D, +H, +Mi);
-            const mem = members.find(x => x.no === parseInt(no));
-            const name = mem ? mem.name : 'Socio N° ' + no;
-            const phone = mem ? (mem.phone || '') : '';
+            let mem = members.find(x => x.no === parseInt(no));
+            // Socio que se anotó solo: se lo busca por el celular que dejó en el pedido
+            if ((!mem || !parseInt(no)) && pedDoc && pedDoc.telefono) { const tk = phoneKey(pedDoc.telefono, settings.whatsapp); mem = members.find(x => phoneKey(x.phone, settings.whatsapp) === tk) || null; }
+            const name = mem ? mem.name : (pedDoc && pedDoc.nombre ? pedDoc.nombre : 'Socio N° ' + no);
+            const phone = mem ? (mem.phone || '') : (pedDoc && pedDoc.telefono ? pedDoc.telefono : '');
             const waPhone = waNumber(phone);
             const when = `${fmtLongDate(start)} a las ${fmtTime(start)} h`;
             const err = validateSlot(svc.name, stylistId, start, settings, appointments);
             const detail = `
                 <div class="text-left text-sm text-slate-600 space-y-1.5 bg-slate-50 border border-slate-200 rounded-xl p-4">
-                    <div class="flex justify-between gap-3"><span>Socio</span><strong class="text-slate-800">N° ${esc(no)} – ${esc(name)}</strong></div>
+                    <div class="flex justify-between gap-3"><span>Socio</span><strong class="text-slate-800">${mem ? 'N° ' + esc(mem.no) : (parseInt(no) ? 'N° ' + esc(no) : 'Nuevo')} – ${esc(name)}</strong></div>
                     <div class="flex justify-between gap-3"><span>Servicio</span><strong class="text-slate-800">${esc(svc.name)} · ${fmt(svc.price)}</strong></div>
                     <div class="flex justify-between gap-3"><span>Día y hora</span><strong class="text-slate-800">${esc(when)}</strong></div>
                     <div class="flex justify-between gap-3"><span>Profesional</span><strong class="text-slate-800">${stylist ? esc(stylist.name) : 'Sin preferencia'}</strong></div>
@@ -5198,7 +5305,7 @@ window.VGSubs = (function () {
                 clientName: name,
                 clientPhone: phone,
                 clientEmail: '',
-                memberNo: parseInt(no),
+                memberNo: mem ? mem.no : parseInt(no),
                 service: svc.name,
                 price: svc.price,
                 dateTime: start.toISOString(),
