@@ -4063,9 +4063,14 @@ window.VGSubs = (function () {
                                 ${waDisplay ? `<span><i class="fab fa-whatsapp text-emerald-500 mr-1.5"></i><span class="select-all tabular-nums">${esc(waDisplay)}</span></span>` : ''}
                             </div>
                             ${cat.note ? `<p class="mt-4 text-sm text-slate-500">${esc(cat.note)}</p>` : ''}
-                            <a href="#pedir" class="mt-6 inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm px-5 py-3 rounded-xl shadow-lg shadow-emerald-500/20 transition">
-                                <i class="fab fa-whatsapp text-base"></i> Pedir turno
-                            </a>
+                            <div class="mt-6 flex flex-wrap items-center gap-3">
+                                <a href="#pedir" class="inline-flex items-center gap-2 bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm px-5 py-3 rounded-xl shadow-lg shadow-emerald-500/20 transition">
+                                    <i class="fab fa-whatsapp text-base"></i> Pedir turno
+                                </a>
+                                <button id="hdrShare" type="button" class="inline-flex items-center gap-2 border-2 border-emerald-500 text-emerald-600 hover:bg-emerald-50 font-bold text-sm px-5 py-2.5 rounded-xl transition">
+                                    <i class="fas fa-share-nodes text-base"></i> Invitar a un amigo
+                                </button>
+                            </div>
                         </div>
                     </header>
 
@@ -4467,6 +4472,18 @@ window.VGSubs = (function () {
             $('memSwitch')?.addEventListener('click', switchSalon);
             $('backHomeBtn')?.addEventListener('click', () => { clientView = null; renderApp(); window.scrollTo(0, 0); });
             $('hdrSwitch')?.addEventListener('click', switchSalon);
+            // Compartir el link del local para que otra persona se haga socio
+            $('hdrShare')?.addEventListener('click', async () => {
+                const url = DEFAULT_PAGE_LINK + '?l=' + pedPid.replace(/^p-/, '');
+                const text = cat.altaCerrada
+                    ? `¡Te recomiendo ${cat.salonName}! ✂️ Sacá turno desde el celular:`
+                    : `¡Te recomiendo ${cat.salonName}! ✂️ Hacete socio gratis y sacá turno desde el celular:`;
+                if (navigator.share) {
+                    try { await navigator.share({ title: cat.salonName, text, url }); return; }
+                    catch (e) { if (e && e.name === 'AbortError') return; }
+                }
+                window.open('https://wa.me/?text=' + encodeURIComponent(text + ' ' + url), '_blank', 'noopener');
+            });
             if (initialMember) {
                 showMember(initialMember);
                 setTimeout(() => document.getElementById('pedir')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
